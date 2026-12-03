@@ -648,7 +648,7 @@ export function SemesterSwitchPage() {
           <div className="hero-actions"><ButtonLink to="/listings/new">List something useful</ButtonLink><ButtonLink to="/want-board" variant="secondary">Find what you need</ButtonLink></div>
           <p className="campaign-date"><MapPin size={15} /> Dates and campus handoff points are set by each university.</p>
         </div>
-        <div className="semester-object"><img src="/images/old-books-01-1920.jpg" width="2400" height="2466" alt="A stack of books that could be passed on to another student" /></div>
+        <div className="semester-object"><img src={`${import.meta.env.BASE_URL}images/old-books-01-1920.jpg`} width="2400" height="2466" alt="A stack of books that could be passed on to another student" /></div>
       </section>
       <section className="semester-plan">
         <SectionHeading title="A simple pass-on." />

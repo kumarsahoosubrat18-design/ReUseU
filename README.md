@@ -2,6 +2,12 @@
 
 ReUseU is a student-focused circular exchange website for finding, listing, and passing on useful items. The current version is a client-side preview: listings, saved items, requests, wanted posts, notifications, and profile details are stored in the browser with `localStorage`.
 
+## Open the published site
+
+https://kumarsahoosubrat18-design.github.io/ReUseU/
+
+The site is hosted with GitHub Pages from the `gh-pages` branch.
+
 ## Run locally
 
 Requirements: Node.js 20.19+ or 22.12+ and npm.
@@ -17,6 +23,8 @@ Open the local URL printed by Vite. To validate a production build:
 npm run build
 npm run preview
 ```
+
+For a GitHub Pages-compatible build, use `npm run build:pages`.
 
 ## What's included
 
