@@ -4,22 +4,26 @@ import {
   Image as ImageIcon, Menu, Plus, Search, ShieldCheck, SlidersHorizontal, X,
 } from "lucide-react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
-import { useReUse } from "./state";
-import type { Listing } from "./types";
+import { useReUse } from "../hooks/useReUse";
+import { useSupabaseSession } from "../hooks/useSupabaseSession";
+import { isBackendConfigured } from "../services/auth.service";
+import type { Listing } from "../types/app";
 
 export function SiteShell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { notices, storageWarning } = useReUse();
+  const { session } = useSupabaseSession();
   const unread = notices.filter((notice) => !notice.read).length;
   const location = useLocation();
+  const backendConfigured = isBackendConfigured();
 
   return (
     <>
       <a className="skip-link" href="#main-content">Skip to content</a>
       <div className="demo-ribbon">
-        <span>Preview data</span>
-        <p>Listings, prices and activity are examples. Nothing here is published or sent.</p>
-        <Link to="/marketplace">Explore the preview <ArrowRight size={14} aria-hidden="true" /></Link>
+        <span>{backendConfigured ? "Live marketplace" : "Backend setup needed"}</span>
+        <p>{backendConfigured ? "Listings, saves, and requests use Supabase; other preview tools remain sample data." : "Marketplace features need Supabase configuration. Sample content is preview only."}</p>
+        <Link to="/marketplace">Explore listings <ArrowRight size={14} aria-hidden="true" /></Link>
       </div>
       {storageWarning && <p className="storage-warning" role="status">Browser storage is unavailable. Changes may not remain after you leave.</p>}
       <header className="site-header">
@@ -40,7 +44,7 @@ export function SiteShell() {
               <Bell size={18} aria-hidden="true" /><span>Updates</span>
               {unread > 0 && <span className="count-badge">{unread}</span>}
             </Link>
-            <Link className="header-icon-link header-signin" to="/login">Sign in</Link>
+            <Link className="header-icon-link header-signin" to={session ? "/profile" : "/login"}>{session ? "Your profile" : "Sign in"}</Link>
             <details className="space-menu">
               <summary aria-label="Open student pages">Your space <ChevronDown size={15} aria-hidden="true" /></summary>
               <div className="space-menu-panel">
@@ -100,7 +104,7 @@ export function SiteFooter() {
       </div>
       <div className="container footer-bottom">
         <p>ReUseU · student-powered circular exchange</p>
-        <p>Preview experience. Connect an approved campus and service before launch.</p>
+        <p>Marketplace data is connected when Supabase is configured; other demo areas remain previews.</p>
       </div>
       <p className="container photo-credits" data-credits>
         Photographs: <a href="https://commons.wikimedia.org/wiki/File:Old_Books_01.JPG" target="_blank" rel="noreferrer">Ch. Maderthoner (CC0)</a>,{" "}
@@ -134,10 +138,30 @@ export function ButtonLink({ to, children, variant = "primary", className = "" }
   return <Link className={`button button-${variant} ${className}`} to={to}>{children}</Link>;
 }
 
-export function ListingCard({ listing, compact = false, priority = false }: { listing: Listing; compact?: boolean; priority?: boolean }) {
+export function ListingCard({
+  listing,
+  compact = false,
+  priority = false,
+  isSaved,
+  isSaving = false,
+  onToggleSaved,
+}: {
+  listing: Listing;
+  compact?: boolean;
+  priority?: boolean;
+  isSaved?: boolean;
+  isSaving?: boolean;
+  onToggleSaved?: (listingId: string) => void;
+}) {
   const { savedIds, toggleSaved } = useReUse();
-  const saved = savedIds.includes(listing.id);
-  const price = listing.mode === "Free" ? "Free" : listing.mode === "Lend" ? "Borrow" : listing.mode === "Exchange" ? "Exchange" : `$${listing.price ?? 0}`;
+  const saved = isSaved ?? savedIds.includes(listing.id);
+  const price = listing.mode === "Free"
+    ? "Free"
+    : listing.mode === "Lend"
+      ? "Borrow"
+      : listing.mode === "Exchange"
+        ? "Exchange"
+        : formatListingPrice(listing.price ?? 0, listing.currency);
   return (
     <article className={`listing-card${compact ? " listing-card-compact" : ""}`}>
       <div className="listing-photo">
@@ -145,7 +169,7 @@ export function ListingCard({ listing, compact = false, priority = false }: { li
           {listing.image ? <img src={listing.image} width={listing.imageWidth} height={listing.imageHeight} alt={listing.imageAlt ?? ""} loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : "auto"} /> : <span className="listing-placeholder"><ImageIcon size={28} aria-hidden="true" /><span>No photo added</span></span>}
         </Link>
         <span className={`mode-label mode-${listing.mode.toLowerCase()}`}>{listing.mode}</span>
-        <button className={`save-button${saved ? " is-saved" : ""}`} type="button" aria-label={saved ? `Remove ${listing.title} from saved items` : `Save ${listing.title}`} aria-pressed={saved} onClick={() => toggleSaved(listing.id)}>
+        <button className={`save-button${saved ? " is-saved" : ""}`} type="button" disabled={isSaving} aria-label={saved ? `Remove ${listing.title} from saved items` : `Save ${listing.title}`} aria-pressed={saved} onClick={() => onToggleSaved ? onToggleSaved(listing.id) : toggleSaved(listing.id)}>
           <Heart size={18} fill={saved ? "currentColor" : "none"} aria-hidden="true" />
         </button>
       </div>
@@ -162,6 +186,15 @@ export function ListingCard({ listing, compact = false, priority = false }: { li
       </div>
     </article>
   );
+}
+
+function formatListingPrice(amount: number, currency?: string): string {
+  if (!currency) return `$${amount.toFixed(2)}`;
+  try {
+    return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(amount);
+  } catch {
+    return `${amount.toFixed(2)} ${currency}`;
+  }
 }
 
 export function Field({ label, id, required, hint, error, children }: { label: string; id: string; required?: boolean; hint?: string; error?: string; children?: ReactNode }) {

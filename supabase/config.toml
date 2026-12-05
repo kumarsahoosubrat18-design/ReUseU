@@ -1,0 +1,34 @@
+project_id = "reuseu"
+
+[api]
+enabled = true
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[studio]
+enabled = true
+port = 54323
+
+[auth]
+enabled = true
+site_url = "http://localhost:5173"
+additional_redirect_urls = [
+  "http://localhost:5173",
+  "http://localhost:5173/verify",
+  "http://localhost:5173/reset-password",
+  "https://kumarsahoosubrat18-design.github.io/ReUseU/",
+  "https://kumarsahoosubrat18-design.github.io/ReUseU/verify",
+  "https://kumarsahoosubrat18-design.github.io/ReUseU/reset-password"
+]
+enable_signup = true
+minimum_password_length = 8
+
+[auth.email]
+enable_signup = true
+double_confirm_changes = true
+enable_confirmations = true

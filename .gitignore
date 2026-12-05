@@ -5,6 +5,8 @@ coverage/
 .env.*
 !.env.example
 .hallmark/
+supabase/.temp/
+supabase/.branches/
 *.local
 npm-debug.log*
 yarn-debug.log*

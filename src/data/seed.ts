@@ -1,4 +1,4 @@
-import type { Listing, Notice, WantedPost } from "./types";
+import type { Listing, Notice, WantedPost } from "../types/app";
 
 export const seedListings: Listing[] = [
   {
@@ -94,11 +94,15 @@ export const seedNotices: Notice[] = [
 
 export const categories = [
   "All items",
-  "Textbooks",
+  "Textbooks and academic books",
   "Calculators",
   "Electronics",
   "Laboratory equipment",
   "Stationery",
   "Hostel essentials",
   "Project materials",
+  "Components and circuit materials",
+  "Furniture",
+  "Sports equipment",
+  "Other",
 ];

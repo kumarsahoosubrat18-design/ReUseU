@@ -1,0 +1,199 @@
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[];
+
+type Table<Row, Insert, Update = Partial<Insert>> = {
+  Row: Row;
+  Insert: Insert;
+  Update: Update;
+  Relationships: [];
+};
+
+type Timestamped = {
+  created_at: string;
+  updated_at: string;
+};
+
+export type Database = {
+  public: {
+    Tables: {
+      allowed_university_domains: Table<
+        { domain: string; created_at: string; created_by: string | null },
+        { domain: string; created_by?: string | null }
+      >;
+      categories: Table<
+        { id: string; name: string; slug: string; is_active: boolean; sort_order: number },
+        { id?: string; name: string; slug: string; is_active?: boolean; sort_order?: number }
+      >;
+      listings: Table<
+        Timestamped & {
+          id: string;
+          owner_id: string;
+          category_id: string;
+          title: string;
+          description: string;
+          mode: "sale" | "donation" | "lending" | "exchange";
+          condition: "new" | "very_good" | "good" | "fair";
+          status: "draft" | "active" | "reserved" | "paused" | "completed" | "archived" | "closed" | "removed";
+          asking_price_minor: number | null;
+          currency: string | null;
+          original_price_minor: number | null;
+          meeting_location: string | null;
+          availability_notes: string | null;
+          additional_details: string | null;
+          lending_duration: string | null;
+          creation_key: string | null;
+          search_document: string;
+          lending_terms: string | null;
+          exchange_terms: string | null;
+          published_at: string | null;
+          closed_at: string | null;
+        },
+        {
+          id?: string;
+          owner_id: string;
+          category_id: string;
+          title: string;
+          description: string;
+          mode: "sale" | "donation" | "lending" | "exchange";
+          condition: "new" | "very_good" | "good" | "fair";
+          status?: "draft" | "active" | "reserved" | "paused" | "completed" | "archived" | "closed" | "removed";
+          asking_price_minor?: number | null;
+          currency?: string | null;
+          original_price_minor?: number | null;
+          meeting_location?: string | null;
+          availability_notes?: string | null;
+          additional_details?: string | null;
+          lending_duration?: string | null;
+          creation_key?: string | null;
+          lending_terms?: string | null;
+          exchange_terms?: string | null;
+          published_at?: string | null;
+          closed_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        }
+      >;
+      listing_images: Table<
+        { id: string; listing_id: string; storage_path: string; alt_text: string; sort_order: number; created_at: string },
+        { id?: string; listing_id: string; storage_path: string; alt_text: string; sort_order?: number; created_at?: string }
+      >;
+      moderation_actions: Table<
+        { id: string; moderator_id: string; report_id: string | null; target_listing_id: string | null; target_profile_id: string | null; action: string; reason: string; created_at: string },
+        { id?: string; moderator_id: string; report_id?: string | null; target_listing_id?: string | null; target_profile_id?: string | null; action: string; reason: string; created_at?: string }
+      >;
+      notifications: Table<
+        { id: string; recipient_id: string; event_type: string; listing_id: string | null; transaction_request_id: string | null; payload: Json; read_at: string | null; created_at: string },
+        { id?: string; recipient_id: string; event_type: string; listing_id?: string | null; transaction_request_id?: string | null; payload?: Json; read_at?: string | null; created_at?: string }
+      >;
+      profiles: Table<
+        Timestamped & {
+          id: string;
+          display_name: string;
+          full_name: string;
+          department: string | null;
+          program: string | null;
+          academic_year: string | null;
+          campus_info: string | null;
+          biography: string | null;
+          avatar_path: string | null;
+          verification_status: "pending" | "verified" | "rejected" | "suspended";
+          verified_at: string | null;
+          role: "student" | "moderator" | "admin";
+        },
+        {
+          id: string;
+          display_name: string;
+          full_name: string;
+          department?: string | null;
+          program?: string | null;
+          academic_year?: string | null;
+          campus_info?: string | null;
+          biography?: string | null;
+          avatar_path?: string | null;
+          verification_status?: "pending" | "verified" | "rejected" | "suspended";
+          verified_at?: string | null;
+          role?: "student" | "moderator" | "admin";
+          created_at?: string;
+          updated_at?: string;
+        },
+        {
+          display_name?: string;
+          full_name?: string;
+          department?: string | null;
+          program?: string | null;
+          academic_year?: string | null;
+          campus_info?: string | null;
+          biography?: string | null;
+          avatar_path?: string | null;
+          updated_at?: string;
+        }
+      >;
+      reports: Table<
+        Timestamped & { id: string; reporter_id: string; listing_id: string | null; reported_profile_id: string | null; reason: string; details: string | null; status: "open" | "in_review" | "actioned" | "dismissed"; reviewed_by: string | null; reviewed_at: string | null },
+        { id?: string; reporter_id: string; listing_id?: string | null; reported_profile_id?: string | null; reason: string; details?: string | null; status?: "open" | "in_review" | "actioned" | "dismissed"; reviewed_by?: string | null; reviewed_at?: string | null; created_at?: string; updated_at?: string }
+      >;
+      reuse_activity: Table<
+        { id: string; profile_id: string; transaction_request_id: string; activity_type: string; created_at: string },
+        { id?: string; profile_id: string; transaction_request_id: string; activity_type: string; created_at?: string }
+      >;
+      reviews: Table<
+        { id: string; transaction_request_id: string; reviewer_id: string; reviewee_id: string; rating: number; comment: string | null; created_at: string },
+        { id?: string; transaction_request_id: string; reviewer_id: string; reviewee_id: string; rating: number; comment?: string | null; created_at?: string }
+      >;
+      saved_listings: Table<
+        { profile_id: string; listing_id: string; created_at: string },
+        { profile_id: string; listing_id: string; created_at?: string }
+      >;
+      semester_campaigns: Table<
+        Timestamped & { id: string; title: string; description: string; location: string | null; starts_at: string; ends_at: string; status: "draft" | "active" | "completed" | "cancelled"; created_by: string },
+        { id?: string; title: string; description: string; location?: string | null; starts_at: string; ends_at: string; status?: "draft" | "active" | "completed" | "cancelled"; created_by: string; created_at?: string; updated_at?: string }
+      >;
+      transaction_requests: Table<
+        Timestamped & { id: string; listing_id: string; requester_id: string; status: "pending" | "accepted" | "declined" | "cancelled" | "completed"; message: string | null; exchange_offer: string | null; decided_at: string | null; completed_at: string | null; requester_completed_at: string | null; owner_completed_at: string | null },
+        { id?: string; listing_id: string; requester_id: string; status?: "pending" | "accepted" | "declined" | "cancelled" | "completed"; message?: string | null; exchange_offer?: string | null; decided_at?: string | null; completed_at?: string | null; requester_completed_at?: string | null; owner_completed_at?: string | null; created_at?: string; updated_at?: string }
+      >;
+      wanted_requests: Table<
+        Timestamped & { id: string; requester_id: string; category_id: string; title: string; details: string; mode: "any" | "sale" | "donation" | "lending" | "exchange"; status: "open" | "fulfilled" | "closed"; expires_at: string | null },
+        { id?: string; requester_id: string; category_id: string; title: string; details: string; mode: "any" | "sale" | "donation" | "lending" | "exchange"; status?: "open" | "fulfilled" | "closed"; expires_at?: string | null; created_at?: string; updated_at?: string }
+      >;
+    };
+    Views: {
+      student_public_profiles: {
+        Row: {
+          id: string;
+          full_name: string;
+          department: string | null;
+          program: string | null;
+          academic_year: string | null;
+          biography: string | null;
+          avatar_path: string | null;
+          completed_transactions: number;
+          reuse_score: number;
+          average_rating: number | null;
+          review_count: number;
+        };
+        Relationships: [];
+      };
+    };
+    Functions: {
+      can_review_transaction: { Args: { p_request_id: string; p_reviewee_id: string }; Returns: boolean };
+      cancel_transaction_request: { Args: { p_request_id: string }; Returns: string };
+      complete_transaction_request: { Args: { p_request_id: string }; Returns: string };
+      is_admin: { Args: Record<PropertyKey, never>; Returns: boolean };
+      is_listing_owner: { Args: { p_listing_id: string }; Returns: boolean };
+      is_listing_requester: { Args: { p_listing_id: string }; Returns: boolean };
+      is_transaction_participant: { Args: { p_request_id: string }; Returns: boolean };
+      is_verified_student: { Args: Record<PropertyKey, never>; Returns: boolean };
+      moderate_listing: { Args: { p_action: "listing_removed" | "listing_restored"; p_listing_id: string; p_reason: string }; Returns: string };
+      review_report: { Args: { p_reason: string; p_report_id: string; p_status: "in_review" | "actioned" | "dismissed" }; Returns: string };
+      respond_to_transaction_request: { Args: { p_decision: "accepted" | "declined"; p_request_id: string }; Returns: string };
+    };
+    Enums: Record<string, never>;
+    CompositeTypes: Record<string, never>;
+  };
+};

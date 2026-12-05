@@ -4,19 +4,38 @@ import {
   Search, ShieldCheck, Sparkles, Sprout, Tag,
 } from "lucide-react";
 import {
-  Link, useNavigate, useParams, useSearchParams,
+  Link, useLocation, useNavigate, useParams, useSearchParams,
 } from "react-router-dom";
 import {
   ButtonLink, CategoriesRow, EmptyState, Field, FilterStrip, FormSection,
   InlineAction, ListingCard, NumberedList, PageIntro, PageSearchAction, SearchBar,
   SectionHeading, StatusNotice,
-} from "./components";
-import { categories } from "./data";
-import { useReUse } from "./state";
-import type { DemoRequest, ExchangeMode, Listing, WantedPost } from "./types";
+} from "../components";
+import { categories } from "../data/seed";
+import { useReUse } from "../hooks/useReUse";
+import { useSupabaseSession } from "../hooks/useSupabaseSession";
+import {
+  isBackendConfigured, registerStudent, requestPasswordReset, resendStudentVerification,
+  signInStudent, signOutStudent, updateStudentPassword,
+} from "../services/auth.service";
+import {
+  createProfilePhotoUrl, uploadMyProfilePhoto, uploadPendingProfilePhotoForCurrentUser,
+  validateProfilePhoto,
+} from "../services/profile-photos.service";
+import {
+  getMyProfile, getMyProfileActivity, updateMyProfile, type EditableStudentProfile,
+} from "../services/profiles.service";
+import {
+  deletePendingProfilePhoto, getPendingProfilePhoto, savePendingProfilePhoto,
+} from "../services/pending-profile-photo.service";
+import type { DemoRequest, ExchangeMode, Listing, WantedPost } from "../types/app";
 
 function PageFrame({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <main className={`page-frame container ${className}`}>{children}</main>;
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "The request could not be completed. Please try again.";
 }
 
 function Price({ listing }: { listing: Listing }) {
@@ -111,9 +130,69 @@ export function LandingPage() {
 
 export function RegisterPage() {
   const [message, setMessage] = useState("");
-  function submit(event: FormEvent<HTMLFormElement>) {
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!photo) {
+      setPhotoPreview("");
+      return;
+    }
+    const url = URL.createObjectURL(photo);
+    setPhotoPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [photo]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setMessage("Your details are valid for this preview. Registration is not connected, so no account was created.");
+    setMessage("");
+    setSubmitting(true);
+    const form = new FormData(event.currentTarget);
+    const email = String(form.get("email") ?? "").trim().toLowerCase();
+    let pendingPhotoSaved = false;
+    try {
+      if (photo) {
+        await validateProfilePhoto(photo);
+        await savePendingProfilePhoto(email, photo);
+        pendingPhotoSaved = true;
+      }
+
+      const result = await registerStudent({
+        fullName: String(form.get("fullName") ?? ""),
+        email,
+        password: String(form.get("password") ?? ""),
+        department: String(form.get("department") ?? ""),
+        program: String(form.get("program") ?? ""),
+        academicYear: String(form.get("academicYear") ?? ""),
+        campusInfo: String(form.get("campusInfo") ?? ""),
+      });
+      if (result.error) throw result.error;
+      if (!result.user) throw new Error("Supabase did not return an account. No registration was confirmed.");
+
+      if (result.user.identities?.length === 0) {
+        if (pendingPhotoSaved) await deletePendingProfilePhoto(email);
+        setMessage("If an account can be created for this address, a verification email has been sent.");
+        return;
+      }
+
+      navigate(result.session && result.user.email_confirmed_at
+        ? "/profile"
+        : `/verify?email=${encodeURIComponent(email)}`);
+    } catch (error) {
+      if (pendingPhotoSaved) {
+        try {
+          await deletePendingProfilePhoto(email);
+        } catch (cleanupError) {
+          setMessage(`${getErrorMessage(error)} Temporary photo cleanup also failed: ${getErrorMessage(cleanupError)}`);
+          return;
+        }
+      }
+      setMessage(getErrorMessage(error));
+    } finally {
+      setSubmitting(false);
+    }
   }
   return (
     <PageFrame className="auth-page">
@@ -124,12 +203,23 @@ export function RegisterPage() {
       </div>
       <form className="editorial-form auth-form" onSubmit={submit}>
         <h2>Create your account</h2>
-        <StatusNotice>Preview only. Connect campus-approved verification before accepting registrations.</StatusNotice>
-        <Field label="Full name" id="register-name" required><input id="register-name" name="name" autoComplete="name" required /></Field>
+        {!isBackendConfigured() && <StatusNotice tone="warning">Authentication is unavailable until Supabase is configured with an approved university domain.</StatusNotice>}
+        <Field label="Full name" id="register-name" required><input id="register-name" name="fullName" autoComplete="name" maxLength={80} required /></Field>
         <Field label="University email" id="register-email" required hint="Use the address approved by your university."><input id="register-email" name="email" type="email" autoComplete="email" required /></Field>
         <Field label="Password" id="register-password" required hint="Use at least 8 characters."><input id="register-password" name="password" type="password" autoComplete="new-password" minLength={8} required /></Field>
-        <button className="button button-primary button-wide" type="submit">Create account</button>
-        {message && <p className="form-result" role="status">{message}</p>}
+        <Field label="Department" id="register-department" required><input id="register-department" name="department" maxLength={120} autoComplete="organization-title" required /></Field>
+        <Field label="Course or program" id="register-program" required><input id="register-program" name="program" maxLength={120} required /></Field>
+        <Field label="Academic year" id="register-year" required hint="For example, first year or postgraduate."><input id="register-year" name="academicYear" maxLength={40} required /></Field>
+        <Field label="Campus or hostel information" id="register-campus" hint="Private to you unless you choose to share it later."><input id="register-campus" name="campusInfo" maxLength={160} /></Field>
+        <Field label="Profile photo (optional)" id="register-photo" hint="JPEG, PNG, or WebP; maximum 3 MB. This browser keeps it temporarily for upload after verification; you can also add it from your profile.">
+          <input id="register-photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => {
+            setPhoto(event.currentTarget.files?.[0] ?? null);
+            setMessage("");
+          }} />
+        </Field>
+        {photoPreview && <img className="profile-photo-preview" src={photoPreview} alt="Selected profile photo preview" />}
+        <button className="button button-primary button-wide" type="submit" disabled={submitting || !isBackendConfigured()}>{submitting ? "Creating account…" : "Create account"}</button>
+        {message && <p className="form-result" role="alert">{message}</p>}
         <p className="form-switch">Already joined? <Link to="/login">Sign in</Link></p>
       </form>
     </PageFrame>
@@ -138,25 +228,56 @@ export function RegisterPage() {
 
 export function LoginPage() {
   const [message, setMessage] = useState("");
-  function submit(event: FormEvent<HTMLFormElement>) {
+  const [submitting, setSubmitting] = useState(false);
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setMessage("Sign-in is not connected in this preview. No credentials were sent.");
+    setMessage("");
+    setSubmitting(true);
+    const form = new FormData(event.currentTarget);
+    try {
+      const result = await signInStudent(
+        String(form.get("email") ?? ""),
+        String(form.get("password") ?? ""),
+      );
+      if (result.error) throw result.error;
+      if (!result.user || !result.session) throw new Error("Supabase did not establish a session.");
+
+      const profile = await getMyProfile();
+      if (!result.user.email_confirmed_at || profile.verification_status !== "verified") {
+        const { error } = await signOutStudent();
+        if (error) throw error;
+        navigate(`/verify?email=${encodeURIComponent(result.user.email ?? "")}`, { replace: true });
+        return;
+      }
+
+      const state = location.state as { from?: string } | null;
+      const destination = state?.from?.startsWith("/") ? state.from : "/dashboard";
+      navigate(destination, { replace: true });
+    } catch (error) {
+      setMessage(getErrorMessage(error));
+    } finally {
+      setSubmitting(false);
+    }
   }
   return (
     <PageFrame className="auth-page">
       <div className="auth-copy">
         <h1>Welcome back to the exchange.</h1>
         <p className="lead">Pick up where your campus community left off.</p>
-        <Link className="text-arrow" to="/marketplace">Browse without signing in <ArrowRight size={16} /></Link>
+        <Link className="text-arrow" to="/">Browse the public preview <ArrowRight size={16} /></Link>
       </div>
       <form className="editorial-form auth-form" onSubmit={submit}>
         <h2>Sign in</h2>
-        <StatusNotice>Authentication is not connected. This form will not send your details.</StatusNotice>
+        {!isBackendConfigured() && <StatusNotice tone="warning">Authentication is unavailable until Supabase is configured.</StatusNotice>}
         <Field label="University email" id="login-email" required><input id="login-email" name="email" type="email" autoComplete="email" required /></Field>
         <Field label="Password" id="login-password" required><input id="login-password" name="password" type="password" autoComplete="current-password" required /></Field>
-        <button className="button button-primary button-wide" type="submit">Sign in</button>
-        {message && <p className="form-result" role="status">{message}</p>}
-        <p className="form-switch"><Link to="/verify">Need to verify your email?</Link></p>
+        <p className="form-switch"><Link to="/forgot-password">Forgot your password?</Link></p>
+        <button className="button button-primary button-wide" type="submit" disabled={submitting || !isBackendConfigured()}>{submitting ? "Signing in…" : "Sign in"}</button>
+        {message && <p className="form-result" role="alert">{message}</p>}
+        <p className="form-switch"><Link to="/verify">Need a verification email?</Link></p>
         <p className="form-switch">New to ReUseU? <Link to="/register">Create an account</Link></p>
       </form>
     </PageFrame>
@@ -165,22 +286,154 @@ export function LoginPage() {
 
 export function VerificationPage() {
   const [message, setMessage] = useState("");
+  const [email, setEmail] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [verified, setVerified] = useState(false);
+  const { session, loading } = useSupabaseSession();
+  const location = useLocation();
+
+  useEffect(() => {
+    const queryEmail = new URLSearchParams(location.search).get("email");
+    const state = location.state as { email?: string } | null;
+    setEmail(queryEmail ?? state?.email ?? session?.user.email ?? "");
+  }, [location.search, location.state, session?.user.email]);
+
+  useEffect(() => {
+    let active = true;
+    if (!session?.user.email_confirmed_at) {
+      setVerified(false);
+      return () => { active = false; };
+    }
+    void getMyProfile().then((profile) => {
+      if (active) setVerified(profile.verification_status === "verified");
+    }).catch((error: unknown) => {
+      if (active) setMessage(getErrorMessage(error));
+    });
+    return () => { active = false; };
+  }, [session]);
+
+  async function resendVerification(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setMessage("");
+    setSubmitting(true);
+    try {
+      const { error } = await resendStudentVerification(email);
+      if (error) throw error;
+      setMessage("If this address has a pending account, a new verification email has been sent.");
+    } catch (error) {
+      setMessage(getErrorMessage(error));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   return (
     <PageFrame className="verify-page">
       <div className="verification-seal"><BadgeCheck size={36} strokeWidth={1.4} aria-hidden="true" /></div>
       <h1>One campus, verified.</h1>
       <p className="lead">Verification keeps ReUseU within the university community.</p>
       <div className="verification-card">
-        <h2>Check your university email</h2>
-        <p>Enter the address used to register. The email check is a preview only until an approved identity provider is connected.</p>
-        <form className="inline-form" onSubmit={(event) => { event.preventDefault(); setMessage("Email verification is not connected. No message was sent."); }}>
-          <Field label="University email" id="verify-email" required><input id="verify-email" name="email" type="email" autoComplete="email" required /></Field>
-          <button className="button button-primary" type="submit">Check email</button>
-        </form>
-        {message && <p className="form-result" role="status">{message}</p>}
+        {verified ? <>
+          <h2>Email verified</h2>
+          <p>Your university email is confirmed. You can now use protected student features.</p>
+          <ButtonLink to="/profile">Continue to your profile</ButtonLink>
+        </> : <>
+          <h2>Check your university email</h2>
+          <p>Use the confirmation link sent by Supabase. If it has expired, request a new email below.</p>
+          {loading && <p role="status">Checking your verification status…</p>}
+          {!isBackendConfigured() && <StatusNotice tone="warning">Supabase is not configured, so verification emails cannot be sent.</StatusNotice>}
+          <form className="inline-form" onSubmit={resendVerification}>
+            <Field label="University email" id="verify-email" required><input id="verify-email" name="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></Field>
+            <button className="button button-primary" type="submit" disabled={submitting || !isBackendConfigured()}>{submitting ? "Sending…" : "Resend verification"}</button>
+          </form>
+        </>}
+        {message && <p className="form-result" role="alert">{message}</p>}
         <Link to="/register" className="text-arrow">Back to registration <ArrowRight size={16} /></Link>
       </div>
       <p className="fine-print"><CircleHelp size={15} /> Eligibility rules are set by each participating university.</p>
+    </PageFrame>
+  );
+}
+
+export function ForgotPasswordPage() {
+  const [email, setEmail] = useState("");
+  const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setMessage("");
+    setSubmitting(true);
+    try {
+      const { error } = await requestPasswordReset(email);
+      if (error) throw error;
+      setMessage("If an account exists for this address, password-reset instructions have been sent.");
+    } catch (error) {
+      setMessage(getErrorMessage(error));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <PageFrame className="auth-page">
+      <div className="auth-copy">
+        <h1>A fresh start.</h1>
+        <p className="lead">We’ll send a password-reset link to your university email.</p>
+      </div>
+      <form className="editorial-form auth-form" onSubmit={submit}>
+        <h2>Reset your password</h2>
+        {!isBackendConfigured() && <StatusNotice tone="warning">Password recovery is unavailable until Supabase is configured.</StatusNotice>}
+        <Field label="University email" id="forgot-email" required><input id="forgot-email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></Field>
+        <button className="button button-primary button-wide" type="submit" disabled={submitting || !isBackendConfigured()}>{submitting ? "Sending…" : "Send reset link"}</button>
+        {message && <p className="form-result" role="status">{message}</p>}
+        <p className="form-switch"><Link to="/login">Back to sign in</Link></p>
+      </form>
+    </PageFrame>
+  );
+}
+
+export function ResetPasswordPage() {
+  const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const navigate = useNavigate();
+  const { session, loading } = useSupabaseSession();
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setMessage("");
+    setSubmitting(true);
+    const form = new FormData(event.currentTarget);
+    try {
+      const { error } = await updateStudentPassword(String(form.get("password") ?? ""));
+      if (error) throw error;
+      setMessage("Your password has been updated.");
+      navigate(session?.user.email_confirmed_at ? "/profile" : "/verify", { replace: true });
+    } catch (error) {
+      setMessage(getErrorMessage(error));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <PageFrame className="auth-page">
+      <div className="auth-copy">
+        <h1>Choose a new password.</h1>
+        <p className="lead">Use at least 8 characters and keep it unique to your account.</p>
+      </div>
+      <form className="editorial-form auth-form" onSubmit={submit}>
+        <h2>Set a new password</h2>
+        {!isBackendConfigured() && <StatusNotice tone="warning">Password reset is unavailable until Supabase is configured.</StatusNotice>}
+        {loading ? <p role="status">Checking your reset link…</p> : session ? <>
+          <Field label="New password" id="reset-password" required hint="Use at least 8 characters.">
+            <input id="reset-password" name="password" type="password" autoComplete="new-password" minLength={8} required />
+          </Field>
+          <button className="button button-primary button-wide" type="submit" disabled={submitting}>{submitting ? "Saving…" : "Update password"}</button>
+        </> : <StatusNotice tone="warning">This reset link is invalid or expired. Request a new one to continue.</StatusNotice>}
+        {message && <p className="form-result" role="status">{message}</p>}
+        <p className="form-switch"><Link to="/forgot-password">Request another reset link</Link></p>
+      </form>
     </PageFrame>
   );
 }
@@ -487,42 +740,185 @@ export function MatchesPage() {
 
 export function ProfilePage() {
   const [message, setMessage] = useState("");
-  const [displayName, setDisplayName] = useState("");
+  const [profile, setProfile] = useState<Awaited<ReturnType<typeof getMyProfile>> | null>(null);
+  const [activity, setActivity] = useState<Awaited<ReturnType<typeof getMyProfileActivity>> | null>(null);
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [photoUrl, setPhotoUrl] = useState("");
+  const [photoPreview, setPhotoPreview] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const navigate = useNavigate();
+  const { session } = useSupabaseSession();
+
   useEffect(() => {
-    try {
-      const savedName = localStorage.getItem("reuseu-display-name");
-      if (savedName) setDisplayName(savedName);
-    } catch {
-      setMessage("Browser storage is unavailable. The profile cannot be loaded or saved.");
+    let active = true;
+    async function loadProfile() {
+      try {
+        let currentProfile = await getMyProfile();
+        try {
+          const uploadedPath = await uploadPendingProfilePhotoForCurrentUser();
+          if (uploadedPath) currentProfile = await getMyProfile();
+        } catch (photoError) {
+          currentProfile = await getMyProfile();
+          if (active) setMessage(`Your profile loaded, but the saved registration photo could not be fully processed: ${getErrorMessage(photoError)}`);
+        }
+        const [currentActivity, signedPhotoUrl] = await Promise.all([
+          getMyProfileActivity(),
+          currentProfile.avatar_path ? createProfilePhotoUrl(currentProfile.avatar_path) : Promise.resolve(""),
+        ]);
+        if (!active) return;
+        setProfile(currentProfile);
+        setActivity(currentActivity);
+        setPhotoUrl(signedPhotoUrl);
+      } catch (loadError) {
+        if (active) setError(getErrorMessage(loadError));
+      } finally {
+        if (active) setLoading(false);
+      }
     }
+    void loadProfile();
+    return () => { active = false; };
   }, []);
-  function submit(event: FormEvent<HTMLFormElement>) {
+
+  useEffect(() => {
+    if (!photo) {
+      setPhotoPreview("");
+      return;
+    }
+    const url = URL.createObjectURL(photo);
+    setPhotoPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [photo]);
+
+  function updateField<Key extends keyof EditableStudentProfile>(key: Key, value: EditableStudentProfile[Key]) {
+    setProfile((current) => current ? { ...current, [key]: value } : current);
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!profile) return;
+    setMessage("");
+    setSaving(true);
+    let profileSaved = false;
     try {
-      localStorage.setItem("reuseu-display-name", displayName.trim());
-      setMessage("Saved on this device only. Profile changes are not synced.");
-    } catch {
-      setMessage("The profile could not be saved in this browser. Check local storage access and try again.");
+      const editable: EditableStudentProfile = {
+        full_name: profile.full_name,
+        display_name: profile.display_name,
+        department: profile.department,
+        program: profile.program,
+        academic_year: profile.academic_year,
+        campus_info: profile.campus_info,
+        biography: profile.biography,
+      };
+      await updateMyProfile(editable);
+      profileSaved = true;
+      if (photo) {
+        await validateProfilePhoto(photo);
+        const email = session?.user.email;
+        const pendingPhoto = email ? await getPendingProfilePhoto(email) : null;
+        await uploadMyProfilePhoto(photo);
+        if (email && pendingPhoto) await deletePendingProfilePhoto(email);
+      }
+      const savedProfile = await getMyProfile();
+      const signedPhotoUrl = savedProfile.avatar_path
+        ? await createProfilePhotoUrl(savedProfile.avatar_path)
+        : "";
+      setProfile(savedProfile);
+      setPhoto(null);
+      setPhotoUrl(signedPhotoUrl);
+      setMessage("Your profile has been saved.");
+    } catch (saveError) {
+      if (profileSaved) {
+        try {
+          const savedProfile = await getMyProfile();
+          setProfile(savedProfile);
+          setPhotoUrl(savedProfile.avatar_path ? await createProfilePhotoUrl(savedProfile.avatar_path) : "");
+          setMessage(`Your profile details were saved, but the photo update was not fully completed: ${getErrorMessage(saveError)}`);
+        } catch (refreshError) {
+          setMessage(`${getErrorMessage(saveError)} The updated profile could not be reloaded: ${getErrorMessage(refreshError)}`);
+        }
+      } else {
+        setMessage(getErrorMessage(saveError));
+      }
+    } finally {
+      setSaving(false);
     }
   }
+
+  async function logout() {
+    setMessage("");
+    try {
+      const { error: signOutError } = await signOutStudent();
+      if (signOutError) throw signOutError;
+      navigate("/login", { replace: true });
+    } catch (logoutError) {
+      setMessage(getErrorMessage(logoutError));
+    }
+  }
+
+  if (loading) return <PageFrame><p role="status">Loading your profile…</p></PageFrame>;
+  if (error || !profile) return <PageFrame><StatusNotice tone="warning">{error || "Your student profile could not be loaded."}</StatusNotice></PageFrame>;
+
   return (
     <PageFrame className="profile-page">
-      <PageIntro title="Your campus profile." description="Choose what other students see when they view your listings." />
+      <PageIntro title="Your campus profile." description="Manage the details other verified students can see." action={<button className="button button-secondary" type="button" onClick={() => void logout()}>Sign out</button>} />
       <div className="profile-layout">
-        <div className="profile-monogram" aria-hidden="true">{displayName.trim().charAt(0).toUpperCase() || "R"}</div>
+        <div className="profile-monogram">
+          {(photoPreview || photoUrl)
+            ? <img src={photoPreview || photoUrl} alt={`${profile.full_name}'s profile`} />
+            : <span aria-hidden="true">{profile.full_name.trim().charAt(0).toUpperCase()}</span>}
+        </div>
         <form className="editorial-form profile-form" onSubmit={submit}>
           <h2>Profile details</h2>
-          <Field label="Display name" id="profile-name" required hint="Your name is not shared from this preview.">
-            <input id="profile-name" name="name" autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} maxLength={60} required />
+          <Field label="Full name" id="profile-name" required>
+            <input id="profile-name" name="name" autoComplete="name" value={profile.full_name} onChange={(event) => updateField("full_name", event.target.value)} maxLength={80} required />
           </Field>
-          <Field label="University" id="profile-campus" hint="Your university is not connected yet.">
-            <input id="profile-campus" name="campus" value="Campus not connected" readOnly />
+          <Field label="Department" id="profile-department">
+            <input id="profile-department" value={profile.department ?? ""} onChange={(event) => updateField("department", event.target.value || null)} maxLength={120} />
           </Field>
-          <StatusNotice>Verification status is unavailable until campus identity is connected.</StatusNotice>
-          <button className="button button-primary" type="submit">Save profile</button>
+          <Field label="Course or program" id="profile-program">
+            <input id="profile-program" value={profile.program ?? ""} onChange={(event) => updateField("program", event.target.value || null)} maxLength={120} />
+          </Field>
+          <Field label="Academic year" id="profile-year">
+            <input id="profile-year" value={profile.academic_year ?? ""} onChange={(event) => updateField("academic_year", event.target.value || null)} maxLength={40} />
+          </Field>
+          <Field label="Campus or hostel information" id="profile-campus" hint="Private to you; not shown on your public student profile.">
+            <input id="profile-campus" value={profile.campus_info ?? ""} onChange={(event) => updateField("campus_info", event.target.value || null)} maxLength={160} />
+          </Field>
+          <Field label="Short biography" id="profile-bio">
+            <textarea id="profile-bio" value={profile.biography ?? ""} onChange={(event) => updateField("biography", event.target.value || null)} maxLength={500} rows={4} />
+          </Field>
+          <Field label="Profile photo" id="profile-photo" hint="JPEG, PNG, or WebP; maximum 3 MB.">
+            <input id="profile-photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPhoto(event.currentTarget.files?.[0] ?? null)} />
+          </Field>
+          {photoPreview && <img className="profile-photo-preview" src={photoPreview} alt="Selected profile photo preview" />}
+          <StatusNotice>Verified email status: {profile.verification_status}. Your university email, role, and verification state are never editable here.</StatusNotice>
+          <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Saving…" : "Save profile"}</button>
           {message && <p className="form-result" role="status">{message}</p>}
         </form>
-        <aside className="profile-privacy"><ShieldCheck size={22} /><h2>Only share what helps.</h2><p>Keep phone numbers, room numbers, and student IDs out of your public profile.</p></aside>
+        <aside className="profile-privacy">
+          <ShieldCheck size={22} />
+          <h2>Profile activity</h2>
+          {activity && <div className="profile-stats">
+            <p><strong>{activity.listingCount}</strong><span>Listings</span></p>
+            <p><strong>{activity.completedTransactions}</strong><span>Completed transactions</span></p>
+            <p><strong>{activity.reuseScore}</strong><span>ReUse Score · completed exchanges</span></p>
+            <p><strong>{activity.averageRating === null ? "—" : `${activity.averageRating}/5`}</strong><span>{activity.reviewCount} reviews</span></p>
+          </div>}
+          <h3>Recent listings</h3>
+          {activity?.listings.length ? <ul className="profile-listings">{activity.listings.map((listing) => (
+            <li key={listing.id}><span>{listing.title}</span><small>{listing.status}</small></li>
+          ))}</ul> : <p>You have not listed any items yet.</p>}
+          <h3>Recent reviews</h3>
+          {activity?.reviews.length ? activity.reviews.map((review) => (
+            <blockquote className="profile-review" key={review.id}>
+              <p>{review.comment || "No written comment."}</p>
+              <footer>{review.rating}/5 · {new Date(review.created_at).toLocaleDateString()}</footer>
+            </blockquote>
+          )) : <p>No reviews yet. Reviews from completed exchanges will appear here.</p>}
+          <p>Keep phone numbers, room numbers, and student IDs out of your public profile. Campus and hostel information stays private.</p>
+        </aside>
       </div>
     </PageFrame>
   );

@@ -1,5 +1,7 @@
 # ReUseU Database Schema
 
+> **Implementation status:** [`supabase/migrations/`](../supabase/migrations/) contains the authoritative schema: the initial normalized marketplace migration and the additive student-auth/profile migration. Implemented tables are `profiles`, `categories`, `listings`, `listing_images`, `wanted_requests`, `transaction_requests`, `reviews`, `saved_listings`, `notifications`, `reports`, `reuse_activity`, `semester_campaigns`, `allowed_university_domains`, and `moderation_actions`. The earlier sections below also describe proposed entities and workflows that are not all implemented as tables. Read [Supabase setup](./SUPABASE_SETUP.md) for configuration and test limitations.
+
 ## 1. Conventions
 
 - PostgreSQL is the source of truth, managed through ordered Supabase SQL migrations.
@@ -50,13 +52,19 @@ One application profile per `auth.users` account.
 | `id` | `uuid` | PK; FK `auth.users(id)` on delete cascade |
 | `institution_id` | `uuid` | FK `institutions(id)` if table is used |
 | `display_name` | `text` | Required; length constrained |
+| `full_name` | `text` | Required; 1–80 characters |
+| `department`, `program` | `text` | Optional; shown only in the verified-student public profile projection |
+| `academic_year` | `text` | Optional; flexible label for the campus's year system |
+| `campus_info` | `text` | Optional; private to the student |
+| `biography` | `text` | Optional; at most 500 characters |
+| `avatar_path` | `text` | Optional path in the private `profile-photos` bucket |
 | `verification_status` | enum/text | `pending`, `verified`, `rejected`, `suspended`; changed only by trusted verification/admin workflow |
 | `verified_at` | `timestamptz` | Nullable; set only by trusted workflow |
 | `role` | enum/text | `student`, `moderator`, `admin`; privileged roles assigned only by trusted administrator |
 | `created_at` | `timestamptz` | Required |
 | `updated_at` | `timestamptz` | Required |
 
-Email should normally remain in Supabase Auth and not be copied into a publicly readable profile. Add contact fields only after deciding what is collected, who can see them, and when they are revealed. A university email domain is not itself proof of enrollment.
+Email remains in Supabase Auth and is not included in the public profile view. The `student_public_profiles` view exposes only verified students' name, department, program, academic year, biography, avatar path, completed-exchange score, completed transaction count, and rating summary; campus/hostel details, email, role, and verification state are excluded. A university email domain is not itself proof of enrollment.
 
 ### 3.3 `categories`
 
@@ -69,7 +77,7 @@ Email should normally remain in Supabase Auth and not be copied into a publicly 
 | `is_active` | `boolean` | Required, default true |
 | `sort_order` | `integer` | Required, default 0 |
 
-Initial seeded categories should cover the stated areas: textbooks, calculators, electronics, laboratory equipment, stationery, hostel essentials, and project materials. Confirm whether categories are fixed or admin-managed before adding category-management UI.
+Categories are database-managed and seeded with textbooks/academic books, calculators, electronics, laboratory equipment, components and circuit materials, stationery, hostel essentials, furniture, project materials, sports equipment, and other. Verified students can read active categories; only administrators may manage category rows.
 
 ### 3.4 `listings`
 
@@ -83,12 +91,19 @@ One listing represents one physical item in the recommended MVP. Quantity is del
 | `title` | `text` | Required, length constrained |
 | `description` | `text` | Required, length constrained |
 | `mode` | enum/text | `sale`, `donation`, `lending`, `exchange` |
-| `condition` | enum/text | Proposed values `new`, `like_new`, `good`, `fair`, `for_parts`; confirm taxonomy |
-| `status` | enum/text | `draft`, `active`, `paused`, `closed`, `removed` |
-| `asking_price_minor` | `bigint` | Nullable; non-negative, required only for sale once currency is defined |
-| `currency` | `text` | Nullable ISO currency code; required with sale price after currency policy is chosen |
-| `lending_terms` | `text` | Nullable; required/structured fields need a lending policy |
-| `exchange_terms` | `text` | Nullable; proposed text for what owner seeks; confirm whether linked listing is required |
+| `condition` | enum/text | `new`, `very_good`, `good`, `fair` |
+| `status` | enum/text | `draft`, `active`, `reserved`, `paused`, `completed`, `archived`, `closed`, `removed` |
+| `asking_price_minor` | `bigint` | Non-negative; required only for sale |
+| `original_price_minor` | `bigint` | Optional non-negative estimated replacement value |
+| `currency` | `text` | Nullable three-letter currency code; required with either stored price |
+| `lending_terms` | `text` | Optional lending notes |
+| `lending_duration` | `text` | Optional duration for lending listings |
+| `exchange_terms` | `text` | Optional description of what the owner seeks |
+| `meeting_location` | `text` | Optional public campus handover location |
+| `availability_notes` | `text` | Optional availability details |
+| `additional_details` | `text` | Optional specifications or included accessories |
+| `creation_key` | `uuid` | Optional owner-scoped idempotency key for safe create retries |
+| `search_document` | `tsvector` | Generated full-text document covering listing details |
 | `created_at` | `timestamptz` | Required |
 | `updated_at` | `timestamptz` | Required |
 | `published_at` | `timestamptz` | Nullable |
@@ -96,7 +111,7 @@ One listing represents one physical item in the recommended MVP. Quantity is del
 
 Represent currency amounts as integer minor units to avoid floating-point rounding; currency scale/allowed currencies must be configured. Database checks should enforce mode-specific nullability once the product has approved fields. Do not put an assumed currency into the schema.
 
-Full-text search index should cover title and description, with filters/indexes on active status, category, mode, owner, and publication timestamp. Keep user-private data off catalogue queries.
+Full-text search uses a GIN index on the generated search document; catalogue queries use status/category/price indexes and deterministic timestamp/ID ordering. Keep user-private data off catalogue queries.
 
 ### 3.5 `listing_images`
 
@@ -213,8 +228,8 @@ For every table, explicitly revoke broad/default privileges as appropriate, enab
 
 ## 5. Important indexes and constraints
 
-- `listings(status, published_at DESC)`, `listings(category_id, status)`, `listings(mode, status)`, `listings(owner_id, status)`.
-- PostgreSQL full-text index on normalized `title` and `description`.
+- `listings(category_id, status, created_at DESC)`, `listings(status, asking_price_minor)`, and `listings(owner_id, status)`.
+- PostgreSQL GIN full-text index on generated listing title, description, and searchable details.
 - `requests(listing_id, status)`, `requests(requester_id, created_at DESC)`.
 - Partial unique constraint/index for accepted request per single-unit listing if compatible with the transition model.
 - `notifications(recipient_id, created_at DESC)` and unread query support.

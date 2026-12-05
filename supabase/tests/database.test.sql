@@ -1,0 +1,314 @@
+create extension if not exists pgtap with schema extensions;
+
+begin;
+
+select extensions.plan(37);
+
+select extensions.ok(has_column('public', 'listings', 'original_price_minor'), 'listings store an optional replacement value');
+select extensions.ok(has_column('public', 'listings', 'meeting_location'), 'listings store a public handover location');
+select extensions.ok(has_column('public', 'listings', 'availability_notes'), 'listings store availability details');
+select extensions.ok(has_column('public', 'listings', 'additional_details'), 'listings store optional item details');
+select extensions.ok(has_column('public', 'listings', 'lending_duration'), 'lending listings store duration');
+select extensions.ok(has_column('public', 'listings', 'creation_key'), 'listing creation supports idempotent retries');
+select extensions.ok(has_column('public', 'listings', 'search_document'), 'listings have a full-text search document');
+select extensions.is(
+  (select count(*) from public.categories),
+  11::bigint,
+  'the seeded categories cover the requested marketplace types'
+);
+
+select extensions.ok(
+  (
+    select count(*) = 14
+    from pg_class
+    where relnamespace = 'public'::regnamespace
+      and relkind = 'r'
+      and relrowsecurity
+  ),
+  'all application tables have row-level security enabled'
+);
+select extensions.ok(
+  not has_table_privilege('anon', 'public.profiles', 'select'),
+  'anonymous users cannot read profiles'
+);
+select extensions.ok(
+  not has_column_privilege('authenticated', 'public.profiles', 'role', 'update'),
+  'students cannot update their profile role'
+);
+select extensions.ok(
+  not has_column_privilege('authenticated', 'public.profiles', 'verification_status', 'update'),
+  'students cannot update their verification status'
+);
+select extensions.ok(
+  has_column('public', 'profiles', 'full_name'),
+  'student profiles store a full name'
+);
+select extensions.ok(
+  has_column('public', 'profiles', 'biography'),
+  'student profiles store an editable biography'
+);
+select extensions.ok(
+  not has_column('public', 'student_public_profiles', 'campus_info'),
+  'the public student profile does not expose campus or hostel information'
+);
+
+insert into public.allowed_university_domains (domain)
+values ('test.reuseu.example')
+on conflict (domain) do nothing;
+
+insert into auth.users (
+  id, aud, role, email, encrypted_password, email_confirmed_at,
+  raw_app_meta_data, raw_user_meta_data, created_at, updated_at
+)
+values
+  (
+    '00000000-0000-4000-8000-000000000001',
+    'authenticated', 'authenticated', 'one@test.reuseu.example', '',
+    now(), '{"provider":"email","providers":["email"]}',
+    '{"display_name":"Student One","full_name":"Student One","department":"Engineering","program":"Computer Science","academic_year":"3rd year","campus_info":"Private Hostel","role":"admin","verification_status":"verified"}',
+    now(), now()
+  ),
+  (
+    '00000000-0000-4000-8000-000000000002',
+    'authenticated', 'authenticated', 'two@test.reuseu.example', '',
+    now(), '{"provider":"email","providers":["email"]}',
+    '{"display_name":"Student Two","full_name":"Student Two","department":"Design","program":"Industrial Design","academic_year":"2nd year"}',
+    now(), now()
+  ),
+  (
+    '00000000-0000-4000-8000-000000000003',
+    'authenticated', 'authenticated', 'three@test.reuseu.example', '',
+    null, '{"provider":"email","providers":["email"]}',
+    '{"display_name":"Student Three","full_name":"Student Three","department":"Science","program":"Physics","academic_year":"1st year"}',
+    now(), now()
+  );
+
+insert into public.listings (
+  id, owner_id, category_id, title, description, mode, condition, status,
+  asking_price_minor, currency
+)
+values (
+  '00000000-0000-4000-8000-000000000011',
+  '00000000-0000-4000-8000-000000000001',
+  (select id from public.categories where slug = 'textbooks'),
+  'Test textbook', 'Synthetic policy-test listing.', 'sale', 'good', 'active', 100, 'USD'
+);
+
+insert into public.listings (
+  id, owner_id, category_id, title, description, mode, condition, status,
+  original_price_minor, currency, meeting_location, availability_notes,
+  additional_details, creation_key
+)
+values (
+  '00000000-0000-4000-8000-000000000012',
+  '00000000-0000-4000-8000-000000000001',
+  (select id from public.categories where slug = 'components-circuit-materials'),
+  'Circuit soldering kit', 'Working kit with a soldering iron and spare tips.',
+  'donation', 'good', 'active', 2500, 'INR', 'Main library entrance',
+  'Available after 3 PM', 'Includes two spare tips.',
+  '00000000-0000-4000-8000-000000000099'
+);
+
+set local role authenticated;
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}',
+  true
+);
+
+select extensions.is(
+  (select role from public.profiles where id = auth.uid()),
+  'student',
+  'untrusted auth metadata cannot grant administrator role'
+);
+select extensions.is(
+  (select full_name from public.profiles where id = auth.uid()),
+  'Student One',
+  'profile details are copied from registration metadata by the trusted trigger'
+);
+select extensions.is(
+  (select count(*) from public.student_public_profiles where id = '00000000-0000-4000-8000-000000000002'),
+  1::bigint,
+  'verified students can read another verified student public profile'
+);
+select extensions.is(
+  (
+    with changed as (
+      update public.profiles set full_name = 'Updated Student Name'
+      where id = auth.uid()
+      returning full_name
+    )
+    select count(*) from changed where full_name = 'Updated Student Name'
+  ),
+  1::bigint,
+  'students can update their own editable profile fields'
+);
+select extensions.ok(
+  public.is_verified_student(),
+  'confirmed allowlisted email receives verified profile status'
+);
+select extensions.ok(
+  exists (
+    select 1 from public.listings
+    where id = '00000000-0000-4000-8000-000000000012'
+      and meeting_location = 'Main library entrance'
+      and original_price_minor = 2500
+      and availability_notes = 'Available after 3 PM'
+      and additional_details = 'Includes two spare tips.'
+      and creation_key = '00000000-0000-4000-8000-000000000099'
+  ),
+  'a verified owner can publish a complete listing with optional item metadata'
+);
+select extensions.ok(
+  exists (
+    select 1 from public.listings
+    where id = '00000000-0000-4000-8000-000000000012'
+      and search_document @@ websearch_to_tsquery('simple', 'circuit kit')
+  ),
+  'full-text search indexes listing titles and descriptions'
+);
+select extensions.is(
+  (select count(*) from public.profiles),
+  1::bigint,
+  'a student can see only their own profile'
+);
+select extensions.is(
+  (select count(*) from public.profiles where id = '00000000-0000-4000-8000-000000000002'),
+  0::bigint,
+  'a student cannot read another student profile'
+);
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000002","role":"authenticated"}',
+  true
+);
+select extensions.ok(
+  public.is_verified_student(),
+  'another confirmed allowlisted student is verified'
+);
+select extensions.is(
+  (select count(*) from public.listings where id = '00000000-0000-4000-8000-000000000012'),
+  1::bigint,
+  'verified students can browse active listings'
+);
+insert into public.saved_listings (profile_id, listing_id)
+values (auth.uid(), '00000000-0000-4000-8000-000000000012');
+select extensions.is(
+  (select count(*) from public.saved_listings where listing_id = '00000000-0000-4000-8000-000000000012'),
+  1::bigint,
+  'verified students can save available listings'
+);
+select extensions.is(
+  (
+    with attempted as (
+      update public.listings
+      set title = 'Unauthorized edit'
+      where id = '00000000-0000-4000-8000-000000000011'
+      returning 1
+    )
+    select count(*) from attempted
+  ),
+  0::bigint,
+  'a verified student cannot modify another student listing'
+);
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}',
+  true
+);
+select extensions.is(
+  (
+    with archived as (
+      update public.listings set status = 'archived'
+      where id = '00000000-0000-4000-8000-000000000012'
+      returning status
+    )
+    select count(*) from archived where status = 'archived'
+  ),
+  1::bigint,
+  'an owner can archive an available listing without deleting its record'
+);
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000003","role":"authenticated"}',
+  true
+);
+select extensions.ok(
+  not public.is_verified_student(),
+  'unconfirmed university email is not verified'
+);
+select extensions.is(
+  (select count(*) from public.categories),
+  0::bigint,
+  'unverified users cannot browse marketplace categories'
+);
+select extensions.is(
+  (select count(*) from public.student_public_profiles),
+  0::bigint,
+  'unverified users cannot read public student profiles'
+);
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000002","role":"authenticated"}',
+  true
+);
+select extensions.is(
+  (select count(*) from public.saved_listings where listing_id = '00000000-0000-4000-8000-000000000012'),
+  0::bigint,
+  'archiving a listing removes stale saved-item references'
+);
+select extensions.is(
+  (select count(*) from public.listings where id = '00000000-0000-4000-8000-000000000012'),
+  0::bigint,
+  'archived listings are hidden from other students'
+);
+
+reset role;
+select extensions.throws_ok(
+  $$
+    insert into auth.users (
+      id, aud, role, email, encrypted_password, raw_app_meta_data, raw_user_meta_data,
+      created_at, updated_at
+    ) values (
+      '00000000-0000-4000-8000-000000000004',
+      'authenticated', 'authenticated', 'not-a-student@example.invalid', '',
+      '{"provider":"email","providers":["email"]}', '{"full_name":"Not a Student"}',
+      now(), now()
+    )
+  $$,
+  '23514',
+  'Registration is limited to an approved university email domain.',
+  'the server rejects registration outside approved university domains'
+);
+select extensions.throws_ok(
+  $$
+    insert into auth.users (
+      id, aud, role, email, encrypted_password, raw_app_meta_data, raw_user_meta_data,
+      created_at, updated_at
+    ) values (
+      '00000000-0000-4000-8000-000000000005',
+      'authenticated', 'authenticated', 'incomplete@test.reuseu.example', '',
+      '{"provider":"email","providers":["email"]}', '{"display_name":"Incomplete"}',
+      now(), now()
+    )
+  $$,
+  '23514',
+  'Full name, department, program, and academic year are required for student registration.',
+  'the trusted profile trigger requires registration fields'
+);
+select extensions.ok(
+  exists (
+    select 1 from pg_trigger
+    where tgrelid = 'auth.users'::regclass
+      and tgname = 'auth_users_require_allowed_domain'
+      and not tgisinternal
+  ),
+  'email domains are checked by a trusted auth.users trigger'
+);
+
+select * from extensions.finish();
+rollback;

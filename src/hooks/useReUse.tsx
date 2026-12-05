@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { seedListings, seedNotices, seedWanted } from "./data";
-import type { DemoRequest, Listing, Notice, WantedPost } from "./types";
+import { seedListings, seedNotices, seedWanted } from "../data/seed";
+import type { DemoRequest, Listing, Notice, WantedPost } from "../types/app";
 
 type AppState = {
   listings: Listing[];

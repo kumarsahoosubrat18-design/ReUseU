@@ -58,9 +58,9 @@
 
 ### Work
 
-- Implement mode/category/condition-specific listing forms, preview, image upload, owner listing management, and close/pause behavior.
-- Implement indexed catalogue search, approved filters, stable pagination, details view, and availability display.
-- Add listing storage policies and image deletion/replacement handling.
+- Implemented mode/category/condition-specific listing forms, private multi-image uploads, and owner edit/pause/archive management.
+- Implemented full-text catalogue search, category/condition/method filters, database sorting and pagination, listing details, seller profiles, and availability display.
+- Implemented listing image ownership policies, signed image URLs, removal, and upload-failure cleanup.
 
 ### Tests and acceptance
 
