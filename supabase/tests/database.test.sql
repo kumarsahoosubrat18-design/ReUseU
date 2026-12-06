@@ -2,7 +2,7 @@ create extension if not exists pgtap with schema extensions;
 
 begin;
 
-select extensions.plan(37);
+select extensions.plan(51);
 
 select extensions.ok(has_column('public', 'listings', 'original_price_minor'), 'listings store an optional replacement value');
 select extensions.ok(has_column('public', 'listings', 'meeting_location'), 'listings store a public handover location');
@@ -11,6 +11,24 @@ select extensions.ok(has_column('public', 'listings', 'additional_details'), 'li
 select extensions.ok(has_column('public', 'listings', 'lending_duration'), 'lending listings store duration');
 select extensions.ok(has_column('public', 'listings', 'creation_key'), 'listing creation supports idempotent retries');
 select extensions.ok(has_column('public', 'listings', 'search_document'), 'listings have a full-text search document');
+select extensions.ok(has_column('public', 'wanted_requests', 'preferred_condition'), 'wanted requests store condition preferences');
+select extensions.ok(has_column('public', 'wanted_requests', 'preferred_modes'), 'wanted requests store transaction-method preferences');
+select extensions.ok(has_column('public', 'wanted_requests', 'max_budget_minor'), 'wanted requests store a maximum budget in minor currency units');
+select extensions.ok(has_column('public', 'wanted_requests', 'required_date'), 'wanted requests store an optional required date');
+select extensions.ok(has_column('public', 'wanted_requests', 'notes'), 'wanted requests store additional notes');
+select extensions.ok(has_column('public', 'wanted_requests', 'search_document'), 'wanted requests have an indexed full-text document');
+select extensions.ok(
+  exists (
+    select 1 from pg_indexes
+    where schemaname = 'public' and indexname = 'wanted_requests_search_document_idx'
+  ),
+  'wanted request text matching uses a GIN index'
+);
+select extensions.ok(
+  public.wanted_matching_terms('engineering mathematics') @@ to_tsquery('simple', 'engineering')
+    and public.wanted_matching_terms('engineering mathematics') @@ to_tsquery('simple', 'mathematics'),
+  'keyword candidate search retains multiple terms as alternatives'
+);
 select extensions.is(
   (select count(*) from public.categories),
   11::bigint,
@@ -211,6 +229,101 @@ select extensions.is(
   ),
   0::bigint,
   'a verified student cannot modify another student listing'
+);
+insert into public.wanted_requests (
+  id, requester_id, category_id, title, details, mode, preferred_condition,
+  preferred_modes, max_budget_minor, currency, required_date, notes
+)
+values (
+  '00000000-0000-4000-8000-000000000021',
+  auth.uid(),
+  (select id from public.categories where slug = 'textbooks'),
+  'Engineering mathematics textbook',
+  'Looking for an engineering mathematics book for this semester.',
+  'any',
+  'good',
+  array['sale', 'donation']::text[],
+  2500,
+  'USD',
+  current_date + 14,
+  'A previous edition is fine.'
+);
+select extensions.is(
+  (select count(*) from public.wanted_requests where id = '00000000-0000-4000-8000-000000000021'),
+  1::bigint,
+  'a verified student can publish a complete wanted request'
+);
+select extensions.is(
+  (
+    with changed as (
+      update public.wanted_requests set title = 'Updated engineering mathematics textbook'
+      where id = '00000000-0000-4000-8000-000000000021'
+      returning title
+    )
+    select count(*) from changed where title = 'Updated engineering mathematics textbook'
+  ),
+  1::bigint,
+  'a student can edit their own wanted request'
+);
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}',
+  true
+);
+select extensions.is(
+  (
+    select count(*) from public.notifications
+    where recipient_id = auth.uid()
+      and event_type = 'wanted_request_match'
+      and listing_id = '00000000-0000-4000-8000-000000000011'
+  ),
+  1::bigint,
+  'matching wanted requests notify the listing owner'
+);
+update public.listings
+set title = 'Engineering mathematics textbook',
+    description = 'A used engineering mathematics book for this semester.'
+where id = '00000000-0000-4000-8000-000000000011';
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000002","role":"authenticated"}',
+  true
+);
+select extensions.is(
+  (
+    select count(*) from public.notifications
+    where recipient_id = auth.uid()
+      and event_type = 'wanted_listing_match'
+      and listing_id = '00000000-0000-4000-8000-000000000011'
+  ),
+  1::bigint,
+  'newly matching listings notify the wanted-request owner'
+);
+select extensions.is(
+  (
+    with closed as (
+      update public.wanted_requests set status = 'closed'
+      where id = '00000000-0000-4000-8000-000000000021'
+      returning status
+    )
+    select count(*) from closed where status = 'closed'
+  ),
+  1::bigint,
+  'a student can close their own wanted request'
+);
+select extensions.is(
+  (
+    with removed as (
+      delete from public.wanted_requests
+      where id = '00000000-0000-4000-8000-000000000021'
+      returning id
+    )
+    select count(*) from removed
+  ),
+  1::bigint,
+  'a student can delete their own wanted request'
 );
 
 select set_config(

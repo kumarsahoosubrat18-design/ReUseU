@@ -29,12 +29,47 @@ export type Listing = {
   availability: string;
 };
 
+export type ListingMatchCandidate = Pick<
+  Listing,
+  | "id"
+  | "title"
+  | "categoryId"
+  | "condition"
+  | "mode"
+  | "price"
+  | "currency"
+  | "description"
+  | "sellerId"
+  | "additionalDetails"
+  | "status"
+  | "createdAt"
+>;
+
 export type WantedPost = {
   id: string;
   title: string;
   category: string;
   details: string;
   mode: string;
+};
+
+export type WantedRequest = {
+  id: string;
+  requesterId: string;
+  requesterName: string;
+  categoryId: string;
+  title: string;
+  category: string;
+  details: string;
+  mode: "any" | "sale" | "donation" | "lending" | "exchange";
+  preferredCondition: "any" | "new" | "very_good" | "good" | "fair";
+  preferredModes: Array<"sale" | "donation" | "lending" | "exchange">;
+  maxBudget?: number;
+  currency?: string;
+  requiredDate?: string;
+  notes?: string;
+  status: "open" | "fulfilled" | "closed";
+  createdAt: string;
 };
 
 export type DemoRequest = {

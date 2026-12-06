@@ -1,6 +1,6 @@
 # ReUseU Database Schema
 
-> **Implementation status:** [`supabase/migrations/`](../supabase/migrations/) contains the authoritative schema: the initial normalized marketplace migration and the additive student-auth/profile migration. Implemented tables are `profiles`, `categories`, `listings`, `listing_images`, `wanted_requests`, `transaction_requests`, `reviews`, `saved_listings`, `notifications`, `reports`, `reuse_activity`, `semester_campaigns`, `allowed_university_domains`, and `moderation_actions`. The earlier sections below also describe proposed entities and workflows that are not all implemented as tables. Read [Supabase setup](./SUPABASE_SETUP.md) for configuration and test limitations.
+> **Implementation status:** [`supabase/migrations/`](../supabase/migrations/) contains the authoritative schema, including the additive Want Board/matching migration. Implemented tables are `profiles`, `categories`, `listings`, `listing_images`, `wanted_requests`, `transaction_requests`, `reviews`, `saved_listings`, `notifications`, `reports`, `reuse_activity`, `semester_campaigns`, `allowed_university_domains`, and `moderation_actions`. The earlier sections below also describe proposed entities and workflows that are not all implemented as tables. Read [Supabase setup](./SUPABASE_SETUP.md) for configuration and test limitations.
 
 ## 1. Conventions
 
@@ -125,6 +125,12 @@ Full-text search uses a GIN index on the generated search document; catalogue qu
 | `created_at` | `timestamptz` | Required |
 
 Store object paths only. Storage policies must verify the listing owner; the bucket should not grant broad write access. Decide whether active images are public-readable or delivered with signed URLs. Ensure object cleanup when a row/listing is deleted.
+
+### Implemented `wanted_requests` matching fields
+
+The existing wanted-request record keeps `requester_id`, `category_id`, `title`, `details`, `mode`, and lifecycle status. The Want Board migration adds `preferred_condition`, `preferred_modes`, optional `max_budget_minor` and `currency`, optional `required_date` and `notes`, plus a generated `search_document` with a GIN index. Category/status and owner/status indexes keep browsing bounded. RLS exposes open requests to verified students and permits each student to edit, close, or delete only their own rows.
+
+Matching candidates are retrieved through category and full-text indexes, then scored by a reusable client service. Database triggers create in-app notifications for potential matches when requests or listings change; they do not call an external AI service.
 
 ### 3.6 `requests`
 

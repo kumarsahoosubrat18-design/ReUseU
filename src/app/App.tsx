@@ -5,7 +5,7 @@ import { RequireVerifiedStudent } from "./RequireVerifiedStudent";
 import {
   AdminPage, ForgotPasswordPage, ImpactPage, LandingPage, LoginPage, MatchesPage, NotFoundPage,
   NotificationsPage, ProfilePage, RegisterPage, ResetPasswordPage, ScorePage, SemesterSwitchPage,
-  VerificationPage, WantBoardPage, WantFormPage,
+  VerificationPage, WantBoardPage, WantFormPage, WantRequestPage,
 } from "../pages";
 
 const MarketplacePage = lazy(async () => ({
@@ -59,6 +59,8 @@ export default function App() {
             <Route path="listings/:id/edit" element={<ListingFormPage />} />
             <Route path="want-board" element={<WantBoardPage />} />
             <Route path="want-board/new" element={<WantFormPage />} />
+            <Route path="want-board/:id" element={<WantRequestPage />} />
+            <Route path="want-board/:id/edit" element={<WantFormPage />} />
             <Route path="matches" element={<MatchesPage />} />
             <Route path="profile" element={<ProfilePage />} />
             <Route path="dashboard" element={<DashboardPage />} />

@@ -1,6 +1,6 @@
 # Supabase setup
 
-Student authentication, profiles, marketplace listings, saved items, and transaction requests use Supabase when configured. The public landing page remains available without it; protected student routes fail closed. Wanted posts, notifications, impact, and semester-switch experiences remain browser-local previews.
+Student authentication, profiles, marketplace listings, saved items, transaction requests, wanted requests, and in-app notifications use Supabase when configured. The public landing page remains available without it; protected student routes fail closed. Impact and semester-switch experiences remain browser-local previews.
 
 ## Required configuration
 
@@ -60,6 +60,7 @@ The frontend build/typecheck verifies the application code but cannot test Auth 
 6. Sign out, reload a protected route, and confirm it returns to sign-in; allow a session to expire and confirm refresh/re-auth behavior.
 7. Attempt to update another student's profile or change your own role/verification state; both must be denied.
 8. Upload an invalid, oversized, and valid photo; confirm only verified users can upload/read photos and that the photo previews correctly.
+9. Publish a wanted request, verify same-category and keyword matches (including budget/condition/method scoring), and confirm both sides receive a notification when a matching listing/request is published. Edit, close, and delete requests using the owner account; confirm another student cannot manage them.
 
 ## Included services
 
@@ -75,10 +76,18 @@ The frontend build/typecheck verifies the application code but cannot test Auth 
 
 Transaction requests and listing state use database rows and RPCs. Acceptance reserves a listing atomically; both participants must confirm handoff before the listing is marked completed and activity/notification rows are created. Owner deletion is a soft archive; archived/completed listings remain in history and are removed from saved-item references. Lending return/overdue handling remains out of scope until product rules are decided.
 
+## Want Board and matching
+
+The `20261207000000_want_board_matching.sql` migration extends `wanted_requests` with condition and transaction-method preferences, an optional maximum budget/currency, required date, additional notes, and an indexed full-text document. Verified students can read open requests and manage their own requests; database row-level security enforces ownership for edits, closing, and deletion.
+
+Matching is deterministic keyword and preference scoring, not an AI model. The reusable `src/services/matching.service.ts` ranks candidates with these weights: category 35%, title/description keyword overlap 35%, budget 12%, condition 8%, and transaction method 10%. An omitted optional preference receives its full weight; listings over budget or unavailable listings are excluded. Each result shows its percentage and the reasons that contributed. Wanted-request and listing queries use category indexes and full-text search, with a 48-row cap on each candidate query; only the top 12 listing matches are hydrated with profile and image data.
+
+Database triggers check matching open requests when a request is published/edited and when a listing becomes or remains available after relevant edits. They create recipient-scoped in-app notifications with direct links to the listing and wanted request. These are not email notifications.
+
 ## Not yet configured or complete
 
 - No Supabase project URL/key or campus domain has been provided; live backend connections, migrations, pgTAP tests, Auth flows, marketplace behavior, and email delivery have not been verified from this workspace.
 - The repository's GitHub Pages deployment does not include credentials. Auth will remain unavailable there until public project configuration is provided at build time and migrations, redirect URLs, SMTP, and the approved domain are configured.
 - The email-domain check is not an authoritative enrollment verification method.
-- Wanted posts, notifications, impact, and semester-switch pages continue to use local preview data even when Supabase Auth is enabled.
+- Impact and semester-switch pages continue to use local preview data even when Supabase Auth is enabled.
 - No production admin provisioning workflow, account deletion/retention policy, moderation operator, or hosted migration pipeline has been selected.

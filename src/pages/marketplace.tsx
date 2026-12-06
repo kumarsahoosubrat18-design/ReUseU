@@ -8,7 +8,6 @@ import {
   ButtonLink, EmptyState, Field, FilterStrip, FormSection, ListingCard, PageIntro,
   PageSearchAction, SearchBar, SectionHeading, StatusNotice,
 } from "../components";
-import { useReUse } from "../hooks/useReUse";
 import { useSupabaseSession } from "../hooks/useSupabaseSession";
 import {
   getListingById, getListingCategories, getMyListingById, getMyListings, getMySavedListingIds,
@@ -19,10 +18,12 @@ import {
 import { removeListingImage, uploadListingImage, validateListingImage } from "../services/listing-images.service";
 import { createProfilePhotoUrl } from "../services/profile-photos.service";
 import { getPublicStudentProfile } from "../services/profiles.service";
+import { getMyWantedRequestCount } from "../services/wanted-requests.service";
 import {
   cancelTransactionRequest, confirmTransactionHandoff, createTransactionRequest,
   getMyTransactionRequests, respondToTransactionRequest,
 } from "../services/transactions.service";
+import { getWantedMatches, type WantedMatch } from "../services/matching.service";
 import type { ExchangeMode, Listing } from "../types/app";
 import type { Database } from "../types/database.types";
 
@@ -276,6 +277,8 @@ export function ListingDetailPage() {
   const { session } = useSupabaseSession();
   const [listing, setListing] = useState<Listing | null>(null);
   const [similar, setSimilar] = useState<Listing[]>([]);
+  const [wantedMatches, setWantedMatches] = useState<WantedMatch[]>([]);
+  const [wantedMatchError, setWantedMatchError] = useState("");
   const [saved, setSaved] = useState(false);
   const [savedIds, setSavedIds] = useState<string[]>([]);
   const [selectedImage, setSelectedImage] = useState(0);
@@ -298,6 +301,9 @@ export function ListingDetailPage() {
         setSavedIds(savedListingIds);
         setSaved(savedListingIds.includes(id));
         if (item?.categoryId) {
+          getWantedMatches(item)
+            .then((matches) => { if (active) setWantedMatches(matches); })
+            .catch((cause: unknown) => { if (active) setWantedMatchError(getErrorMessage(cause)); });
           const result = await searchListings({ categoryId: item.categoryId, pageSize: 5 });
           if (active) setSimilar(result.items.filter((similarItem) => similarItem.id !== id).slice(0, 4));
         }
@@ -410,6 +416,22 @@ export function ListingDetailPage() {
         <SectionHeading title="A clear handoff starts here." />
         <p>Confirm the item’s condition, agree on a public campus handoff, and keep personal contact details private until both students are comfortable.</p>
       </section>
+      {(wantedMatches.length > 0 || wantedMatchError) && <section className="detail-similar detail-wanted">
+        <SectionHeading title="Students looking for something like this" />
+        {wantedMatchError && <StatusNotice tone="warning">{wantedMatchError}</StatusNotice>}
+        <div className="wanted-match-list">{wantedMatches.map((match) => (
+          <article className="wanted-match-card" key={match.request.id}>
+            <div className="match-relevance"><strong>{match.percentage}%</strong><span>match</span></div>
+            <div>
+              <span className="wanted-category">{match.request.category}</span>
+              <h3><Link to={`/want-board/${match.request.id}`}>{match.request.title}</Link></h3>
+              <p>{match.request.details}</p>
+              <ul className="match-reasons">{match.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
+              <Link className="text-arrow" to={`/want-board/${match.request.id}`}>Open request <ArrowRight size={15} /></Link>
+            </div>
+          </article>
+        ))}</div>
+      </section>}
       {similar.length > 0 && <section className="detail-similar">
         <SectionHeading title="Similar items" action={<Link className="text-arrow" to={`/marketplace?category=${encodeURIComponent(listing.category)}`}>Browse category <ArrowRight size={15} /></Link>} />
         <div className="listing-grid">{similar.map((item) => <ListingCard
@@ -739,21 +761,22 @@ export function StudentProfilePage() {
 }
 
 export function DashboardPage() {
-  const { wanted } = useReUse();
   const [listings, setListings] = useState<Listing[]>([]);
   const [savedIds, setSavedIds] = useState<string[]>([]);
   const [requestCount, setRequestCount] = useState(0);
+  const [wantedCount, setWantedCount] = useState(0);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [actingId, setActingId] = useState("");
 
   async function loadDashboard() {
-    const [myListings, saved, requests] = await Promise.all([
-      getMyListings(), getMySavedListingIds(), getMyTransactionRequests(),
+    const [myListings, saved, requests, wantedRequests] = await Promise.all([
+      getMyListings(), getMySavedListingIds(), getMyTransactionRequests(), getMyWantedRequestCount(),
     ]);
     setListings(myListings);
     setSavedIds(saved);
     setRequestCount(requests.length);
+    setWantedCount(wantedRequests);
   }
 
   useEffect(() => {
@@ -787,7 +810,7 @@ export function DashboardPage() {
           <div className="dashboard-links">
             <DashboardLink to="/requests" label="Transaction requests" value={loading ? "…" : String(requestCount)} detail="Live request and handoff updates" />
             <DashboardLink to="/saved" label="Saved items" value={loading ? "…" : String(savedIds.length)} detail="Saved to your student account" />
-            <DashboardLink to="/want-board" label="Wanted posts" value={`${wanted.length}`} detail="Preview board posts" />
+            <DashboardLink to="/want-board" label="Wanted posts" value={loading ? "…" : String(wantedCount)} detail="Your posted requests" />
           </div>
           <SectionHeading title="Your listings" action={<Link className="text-arrow" to="/listings/new">Add a listing <ArrowRight size={15} /></Link>} />
           {loading ? <p className="async-state" role="status">Loading your listings…</p> : listings.length ? (

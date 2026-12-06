@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   ArrowDown, ArrowRight, Bell, Bookmark, Check, ChevronDown, CircleHelp, Heart, Leaf,
   Image as ImageIcon, Menu, Plus, Search, ShieldCheck, SlidersHorizontal, X,
@@ -7,22 +7,52 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useReUse } from "../hooks/useReUse";
 import { useSupabaseSession } from "../hooks/useSupabaseSession";
 import { isBackendConfigured } from "../services/auth.service";
+import { getUnreadNotificationCount } from "../services/notifications.service";
 import type { Listing } from "../types/app";
 
 export function SiteShell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { notices, storageWarning } = useReUse();
   const { session } = useSupabaseSession();
-  const unread = notices.filter((notice) => !notice.read).length;
   const location = useLocation();
   const backendConfigured = isBackendConfigured();
+  const [unread, setUnread] = useState(backendConfigured ? 0 : notices.filter((notice) => !notice.read).length);
+  const [notificationError, setNotificationError] = useState("");
+
+  useEffect(() => {
+    if (!session?.user.id) {
+      setUnread(backendConfigured ? 0 : notices.filter((notice) => !notice.read).length);
+      setNotificationError("");
+      return;
+    }
+
+    let active = true;
+    async function refreshCount() {
+      try {
+        const count = await getUnreadNotificationCount();
+        if (active) {
+          setUnread(count);
+          setNotificationError("");
+        }
+      } catch (error) {
+        if (active) setNotificationError(error instanceof Error ? error.message : "Notification count could not be loaded.");
+      }
+    }
+    const handleNotificationUpdate = () => { void refreshCount(); };
+    void refreshCount();
+    window.addEventListener("reuseu-notifications-updated", handleNotificationUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener("reuseu-notifications-updated", handleNotificationUpdate);
+    };
+  }, [session?.user.id, location.pathname, backendConfigured, notices]);
 
   return (
     <>
       <a className="skip-link" href="#main-content">Skip to content</a>
       <div className="demo-ribbon">
         <span>{backendConfigured ? "Live marketplace" : "Backend setup needed"}</span>
-        <p>{backendConfigured ? "Listings, saves, and requests use Supabase; other preview tools remain sample data." : "Marketplace features need Supabase configuration. Sample content is preview only."}</p>
+        <p>{backendConfigured ? "Listings, wanted requests, matches, and notifications use Supabase." : "Marketplace features need Supabase configuration. Sample content is preview only."}</p>
         <Link to="/marketplace">Explore listings <ArrowRight size={14} aria-hidden="true" /></Link>
       </div>
       {storageWarning && <p className="storage-warning" role="status">Browser storage is unavailable. Changes may not remain after you leave.</p>}
@@ -43,6 +73,7 @@ export function SiteShell() {
             <Link className="header-icon-link notification-link" to="/notifications" aria-label={`Notifications, ${unread} unread`}>
               <Bell size={18} aria-hidden="true" /><span>Updates</span>
               {unread > 0 && <span className="count-badge">{unread}</span>}
+              {notificationError && <span className="notification-count-error" role="status" title={notificationError}>Count unavailable</span>}
             </Link>
             <Link className="header-icon-link header-signin" to={session ? "/profile" : "/login"}>{session ? "Your profile" : "Sign in"}</Link>
             <details className="space-menu">
@@ -104,7 +135,7 @@ export function SiteFooter() {
       </div>
       <div className="container footer-bottom">
         <p>ReUseU · student-powered circular exchange</p>
-        <p>Marketplace data is connected when Supabase is configured; other demo areas remain previews.</p>
+        <p>Marketplace and Want Board data use Supabase; impact and semester-switch tools remain previews.</p>
       </div>
       <p className="container photo-credits" data-credits>
         Photographs: <a href="https://commons.wikimedia.org/wiki/File:Old_Books_01.JPG" target="_blank" rel="noreferrer">Ch. Maderthoner (CC0)</a>,{" "}

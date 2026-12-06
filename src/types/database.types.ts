@@ -158,8 +158,41 @@ export type Database = {
         { id?: string; listing_id: string; requester_id: string; status?: "pending" | "accepted" | "declined" | "cancelled" | "completed"; message?: string | null; exchange_offer?: string | null; decided_at?: string | null; completed_at?: string | null; requester_completed_at?: string | null; owner_completed_at?: string | null; created_at?: string; updated_at?: string }
       >;
       wanted_requests: Table<
-        Timestamped & { id: string; requester_id: string; category_id: string; title: string; details: string; mode: "any" | "sale" | "donation" | "lending" | "exchange"; status: "open" | "fulfilled" | "closed"; expires_at: string | null },
-        { id?: string; requester_id: string; category_id: string; title: string; details: string; mode: "any" | "sale" | "donation" | "lending" | "exchange"; status?: "open" | "fulfilled" | "closed"; expires_at?: string | null; created_at?: string; updated_at?: string }
+        Timestamped & {
+          id: string;
+          requester_id: string;
+          category_id: string;
+          title: string;
+          details: string;
+          mode: "any" | "sale" | "donation" | "lending" | "exchange";
+          status: "open" | "fulfilled" | "closed";
+          expires_at: string | null;
+          preferred_condition: "any" | "new" | "very_good" | "good" | "fair";
+          preferred_modes: Array<"sale" | "donation" | "lending" | "exchange">;
+          max_budget_minor: number | null;
+          currency: string | null;
+          required_date: string | null;
+          notes: string | null;
+          search_document: string;
+        },
+        {
+          id?: string;
+          requester_id: string;
+          category_id: string;
+          title: string;
+          details: string;
+          mode: "any" | "sale" | "donation" | "lending" | "exchange";
+          status?: "open" | "fulfilled" | "closed";
+          expires_at?: string | null;
+          preferred_condition?: "any" | "new" | "very_good" | "good" | "fair";
+          preferred_modes?: Array<"sale" | "donation" | "lending" | "exchange">;
+          max_budget_minor?: number | null;
+          currency?: string | null;
+          required_date?: string | null;
+          notes?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        }
       >;
     };
     Views: {

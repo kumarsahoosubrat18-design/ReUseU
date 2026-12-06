@@ -1,9 +1,24 @@
 import { createListingImageUrl } from "./listing-images.service";
 import { requireSupabaseClient } from "../lib/supabase";
 import type { Database } from "../types/database.types";
-import type { ExchangeMode, Listing } from "../types/app";
+import type { ExchangeMode, Listing, ListingMatchCandidate } from "../types/app";
 
 type ListingRow = Database["public"]["Tables"]["listings"]["Row"];
+type ListingMatchCandidateRow = Pick<
+  ListingRow,
+  | "id"
+  | "owner_id"
+  | "category_id"
+  | "title"
+  | "description"
+  | "mode"
+  | "condition"
+  | "status"
+  | "asking_price_minor"
+  | "currency"
+  | "additional_details"
+  | "created_at"
+>;
 type ListingQueryRow = Pick<
   ListingRow,
   | "id"
@@ -27,6 +42,7 @@ type ListingQueryRow = Pick<
 >;
 
 const LISTING_COLUMNS = "id, owner_id, category_id, title, description, mode, condition, status, asking_price_minor, currency, original_price_minor, lending_terms, lending_duration, exchange_terms, meeting_location, availability_notes, additional_details, created_at";
+const MATCH_CANDIDATE_COLUMNS = "id, owner_id, category_id, title, description, mode, condition, status, asking_price_minor, currency, additional_details, created_at";
 
 export type ListingCategory = Pick<
   Database["public"]["Tables"]["categories"]["Row"],
@@ -212,6 +228,50 @@ export async function searchListings(filters: ListingSearchFilters = {}) {
     page,
     pageSize,
   };
+}
+
+export async function searchListingMatchCandidates(filters: Pick<ListingSearchFilters, "categoryId" | "query">): Promise<ListingMatchCandidate[]> {
+  const client = requireSupabaseClient();
+  const search = filters.query?.trim();
+  const categoryQuery = filters.categoryId
+    ? client.from("listings")
+      .select(MATCH_CANDIDATE_COLUMNS)
+      .eq("status", "active")
+      .eq("category_id", filters.categoryId)
+      .order("created_at", { ascending: false })
+      .limit(48)
+    : null;
+  const keywordQuery = search
+    ? client.from("listings")
+      .select(MATCH_CANDIDATE_COLUMNS)
+      .eq("status", "active")
+      .textSearch("search_document", search, { type: "websearch", config: "simple" })
+      .order("created_at", { ascending: false })
+      .limit(48)
+    : null;
+  const emptyResult = { data: [] as ListingMatchCandidateRow[], error: null };
+  const [categoryResult, keywordResult] = await Promise.all([
+    categoryQuery ?? Promise.resolve(emptyResult),
+    keywordQuery ?? Promise.resolve(emptyResult),
+  ]);
+  if (categoryResult.error) throw categoryResult.error;
+  if (keywordResult.error) throw keywordResult.error;
+  const rows = new Map<string, ListingMatchCandidateRow>();
+  for (const row of [...categoryResult.data, ...keywordResult.data]) rows.set(row.id, row);
+  return [...rows.values()].map((row) => ({
+    id: row.id,
+    title: row.title,
+    categoryId: row.category_id,
+    condition: conditionLabels[row.condition],
+    mode: modeLabels[row.mode],
+    price: row.asking_price_minor === null ? undefined : row.asking_price_minor / 100,
+    currency: row.currency ?? undefined,
+    description: row.description,
+    sellerId: row.owner_id,
+    additionalDetails: row.additional_details ?? undefined,
+    status: row.status,
+    createdAt: row.created_at,
+  }));
 }
 
 export async function getListingById(listingId: string): Promise<Listing | null> {

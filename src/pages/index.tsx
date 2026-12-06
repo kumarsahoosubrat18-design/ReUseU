@@ -28,7 +28,11 @@ import {
 import {
   deletePendingProfilePhoto, getPendingProfilePhoto, savePendingProfilePhoto,
 } from "../services/pending-profile-photo.service";
-import type { DemoRequest, ExchangeMode, Listing, WantedPost } from "../types/app";
+import type { DemoRequest, ExchangeMode, Listing, WantedRequest } from "../types/app";
+import { getListingCategories } from "../services/listings.service";
+import { closeWantedRequest, createWantedRequest, deleteWantedRequest, getWantedRequest, getWantedRequests, updateWantedRequest } from "../services/wanted-requests.service";
+import { getListingMatches, type ListingMatch } from "../services/matching.service";
+import { getMyNotifications, markNotificationRead } from "../services/notifications.service";
 
 function PageFrame({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <main className={`page-frame container ${className}`}>{children}</main>;
@@ -656,84 +660,380 @@ export function ListingFormPage() {
 }
 
 export function WantBoardPage() {
-  const { wanted } = useReUse();
+  const [wanted, setWanted] = useState<WantedRequest[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
+
+  async function loadRequests() {
+    setError("");
+    try {
+      setWanted(await getWantedRequests());
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadRequests();
+  }, []);
+
+  async function closeRequest(id: string) {
+    setActionError("");
+    try {
+      await closeWantedRequest(id);
+      await loadRequests();
+    } catch (cause) {
+      setActionError(getErrorMessage(cause));
+    }
+  }
+
+  async function removeRequest(id: string) {
+    if (!window.confirm("Delete this wanted request? This cannot be undone.")) return;
+    setActionError("");
+    try {
+      await deleteWantedRequest(id);
+      await loadRequests();
+    } catch (cause) {
+      setActionError(getErrorMessage(cause));
+    }
+  }
+
+  const openRequests = wanted.filter((request) => request.status === "open");
+  const closedRequests = wanted.filter((request) => request.status !== "open");
   return (
     <PageFrame>
       <PageIntro title="What are you looking for?" description="The Want Board lets students ask for a useful item before buying new." action={<ButtonLink to="/want-board/new"><Search size={16} /> Post a request</ButtonLink>} />
       <div className="want-intro-band"><p>Looking for something?</p><h2>Ask once. Let the campus answer.</h2><ButtonLink to="/want-board/new" variant="secondary">Write a wanted post <ArrowRight size={16} /></ButtonLink></div>
-      <div className="want-list">
-        {wanted.map((post) => <WantedRow key={post.id} post={post} />)}
-      </div>
-      <p className="sample-note">Sample wanted posts illustrate the board. Student posts will appear here when connected.</p>
+      {error && <StatusNotice tone="warning">{error}</StatusNotice>}
+      {actionError && <p className="form-result" role="alert">{actionError}</p>}
+      {loading ? <p className="async-state" role="status">Loading wanted requests…</p> : openRequests.length ? (
+        <div className="want-list">{openRequests.map((post) => (
+          <WantedRow key={post.id} post={post} onClose={closeRequest} onDelete={removeRequest} />
+        ))}</div>
+      ) : <EmptyState title="No open requests yet." description="Post what you need and students can respond with a matching item." action={<ButtonLink to="/want-board/new">Post a request</ButtonLink>} />}
+      {closedRequests.length > 0 && <section className="closed-wanted-section">
+        <SectionHeading title="Your closed requests" />
+        <div className="want-list">{closedRequests.map((post) => (
+          <WantedRow key={post.id} post={post} onClose={closeRequest} onDelete={removeRequest} />
+        ))}</div>
+      </section>}
     </PageFrame>
   );
 }
 
-function WantedRow({ post }: { post: WantedPost }) {
+function WantedRow({
+  post,
+  onClose,
+  onDelete,
+}: {
+  post: WantedRequest;
+  onClose: (id: string) => void;
+  onDelete: (id: string) => void;
+}) {
+  const { session } = useSupabaseSession();
+  const isOwner = session?.user.id === post.requesterId;
   return (
     <article className="wanted-row">
       <div className="wanted-category">{post.category}</div>
-      <div><h2>{post.title}</h2><p>{post.details}</p></div>
-      <div className="wanted-meta"><span>{post.mode}</span><Link to="/matches">See possible matches <ArrowRight size={15} /></Link></div>
+      <div>
+        <h2><Link to={`/want-board/${post.id}`}>{post.title}</Link></h2>
+        <p>{post.details}</p>
+        <p className="wanted-owner">Requested by {post.requesterName}</p>
+      </div>
+      <div className="wanted-meta">
+        <span>{post.preferredModes.length ? post.preferredModes.join(", ") : "Any transaction method"}</span>
+        {post.maxBudget !== undefined && <span>Up to {post.currency} {post.maxBudget.toFixed(2)}</span>}
+        <Link to={`/want-board/${post.id}`}>See possible matches <ArrowRight size={15} /></Link>
+        {isOwner && <div className="wanted-owner-actions">
+          <Link to={`/want-board/${post.id}/edit`}>Edit</Link>
+          {post.status === "open" && <button className="text-button" type="button" onClick={() => onClose(post.id)}>Close request</button>}
+          <button className="text-button" type="button" onClick={() => onDelete(post.id)}>Delete</button>
+        </div>}
+      </div>
     </article>
   );
 }
 
 export function WantFormPage() {
   const navigate = useNavigate();
-  const { addWanted } = useReUse();
+  const { id } = useParams();
+  const { session } = useSupabaseSession();
+  const [request, setRequest] = useState<WantedRequest | null>(null);
+  const [categoryOptions, setCategoryOptions] = useState<Array<{ id: string; name: string }>>([]);
+  const [condition, setCondition] = useState<WantedRequest["preferredCondition"]>("any");
+  const [methods, setMethods] = useState<WantedRequest["preferredModes"]>([]);
+  const [loading, setLoading] = useState(Boolean(id));
+  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
-  function submit(event: FormEvent<HTMLFormElement>) {
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([getListingCategories(), id ? getWantedRequest(id) : Promise.resolve(null)])
+      .then(([categoriesResult, loadedRequest]) => {
+        if (!active) return;
+        if (loadedRequest && loadedRequest.requesterId !== session?.user.id) {
+          setMessage("Only the student who posted this request can edit it.");
+          return;
+        }
+        setCategoryOptions(categoriesResult);
+        setRequest(loadedRequest);
+        setCondition(loadedRequest?.preferredCondition ?? "any");
+        setMethods(loadedRequest?.preferredModes ?? []);
+      })
+      .catch((cause: unknown) => {
+        if (active) setMessage(getErrorMessage(cause));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [id, session?.user.id]);
+
+  function toggleMethod(method: WantedRequest["preferredModes"][number], checked: boolean) {
+    setMethods((current) => checked
+      ? [...new Set([...current, method])]
+      : current.filter((value) => value !== method));
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const post: WantedPost = {
-      id: `wanted-${Date.now()}`,
-      title: String(data.get("title")).trim(),
-      category: String(data.get("category")),
-      details: String(data.get("details")).trim(),
-      mode: String(data.get("mode")),
-    };
-    addWanted(post);
-    setMessage("Saved in this browser preview. Other students cannot see it yet.");
-    window.setTimeout(() => navigate("/want-board"), 1300);
+    const budget = String(data.get("budget") ?? "").trim();
+    const categoryId = String(data.get("category") ?? "");
+    setSaving(true);
+    setMessage("");
+    try {
+      const currencyCode = String(data.get("currency") ?? "").trim().toUpperCase();
+      if (budget && !/^[A-Z]{3}$/.test(currencyCode)) {
+        throw new Error("Enter a three-letter currency code, such as USD or INR.");
+      }
+      const input = {
+        category_id: categoryId,
+        title: String(data.get("title") ?? "").trim(),
+        details: String(data.get("details") ?? "").trim(),
+        mode: methods.length === 1 ? methods[0] : "any" as const,
+        preferred_condition: condition,
+        preferred_modes: methods,
+        max_budget_minor: budget ? Math.round(Number(budget) * 100) : null,
+        currency: budget ? currencyCode : null,
+        required_date: String(data.get("requiredDate") ?? "") || null,
+        notes: String(data.get("notes") ?? "").trim() || null,
+      };
+      const requestId = id
+        ? (await updateWantedRequest(id, input), id)
+        : await createWantedRequest(input);
+      navigate(`/want-board/${requestId}`);
+    } catch (cause) {
+      setMessage(getErrorMessage(cause));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (loading) return <PageFrame><p className="async-state" role="status">Loading request…</p></PageFrame>;
+  if (id && (!request || request.requesterId !== session?.user.id)) {
+    return <PageFrame><StatusNotice tone="warning">{message || "This wanted request is not available to edit."}</StatusNotice></PageFrame>;
   }
   return (
     <PageFrame className="form-page">
-      <PageIntro title="Put the need out there." description="A good request gives other students enough to respond." />
+      <PageIntro title={id ? "Edit your request." : "Put the need out there."} description="Give students enough detail to find something that fits." />
       <form className="editorial-form wanted-form" onSubmit={submit}>
-        <Field label="What are you looking for?" id="wanted-title" required><input id="wanted-title" name="title" maxLength={90} required /></Field>
-        <Field label="Category" id="wanted-category" required><select id="wanted-category" name="category" required>{categories.slice(1).map((category) => <option key={category}>{category}</option>)}</select></Field>
-        <Field label="How could someone help?" id="wanted-mode" required><select id="wanted-mode" name="mode" required><option>Any way</option><option>Sale</option><option>Donation</option><option>Lending</option><option>Exchange</option></select></Field>
-        <Field label="Details" id="wanted-details" required hint="Share size, course, timing, or other useful details.">
-          <textarea id="wanted-details" name="details" rows={5} maxLength={900} required />
+        <Field label="What are you looking for?" id="wanted-title" required><input id="wanted-title" name="title" maxLength={90} defaultValue={request?.title} required /></Field>
+        <Field label="Category" id="wanted-category" required>
+          <select id="wanted-category" name="category" defaultValue={request?.categoryId ?? ""} required>
+            <option value="" disabled>Select a category</option>
+            {categoryOptions.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+          </select>
         </Field>
-        <StatusNotice>Wanted posts are stored locally in this preview, not published.</StatusNotice>
-        <button className="button button-primary" type="submit">Save wanted post</button>
-        {message && <p className="form-result" role="status">{message}</p>}
+        <Field label="Description" id="wanted-details" required hint="Share size, course, timing, or other useful details.">
+          <textarea id="wanted-details" name="details" rows={5} maxLength={900} defaultValue={request?.details} required />
+        </Field>
+        <Field label="Preferred condition" id="wanted-condition">
+          <select id="wanted-condition" value={condition} onChange={(event) => setCondition(event.target.value as WantedRequest["preferredCondition"])}>
+            <option value="any">Any condition</option><option value="new">New</option><option value="very_good">Very good or better</option><option value="good">Good or better</option><option value="fair">Fair or better</option>
+          </select>
+        </Field>
+        <fieldset className="form-section wanted-methods"><legend>Preferred transaction methods</legend>
+          <div className="wanted-method-grid">
+            {(["sale", "donation", "lending", "exchange"] as const).map((method) => (
+              <label key={method}><input type="checkbox" checked={methods.includes(method)} onChange={(event) => toggleMethod(method, event.target.checked)} />{method === "donation" ? "Free / donation" : method}</label>
+            ))}
+          </div>
+          <p className="field-help">Leave all unchecked to consider any transaction method.</p>
+        </fieldset>
+        <Field label="Maximum budget (optional)" id="wanted-budget" hint="Listings over this amount will not be suggested.">
+          <input id="wanted-budget" name="budget" type="number" min="0" max="89999999999999.99" step="0.01" defaultValue={request?.maxBudget} />
+        </Field>
+        <Field label="Budget currency" id="wanted-currency" hint="Use the same currency code as the listing, such as USD or INR.">
+          <input id="wanted-currency" name="currency" defaultValue={request?.currency ?? "USD"} maxLength={3} pattern="[A-Za-z]{3}" autoCapitalize="characters" />
+        </Field>
+        <Field label="Required by (optional)" id="wanted-required-date">
+          <input id="wanted-required-date" name="requiredDate" type="date" defaultValue={request?.requiredDate} />
+        </Field>
+        <Field label="Additional notes (optional)" id="wanted-notes">
+          <textarea id="wanted-notes" name="notes" rows={3} maxLength={900} defaultValue={request?.notes} />
+        </Field>
+        {message && <p className="form-result" role="alert">{message}</p>}
+        <button className="button button-primary" type="submit" disabled={saving}>{saving ? "Saving…" : id ? "Save changes" : "Publish request"}</button>
       </form>
     </PageFrame>
   );
 }
 
-export function MatchesPage() {
-  const { listings, wanted } = useReUse();
-  const [selected, setSelected] = useState(wanted[0]?.id ?? "");
-  const post = wanted.find((item) => item.id === selected);
-  const matched = post ? listings.filter((listing) => listing.category === post.category || post.title.toLowerCase().includes(listing.category.toLowerCase().replace(/s$/, ""))) : [];
+export function WantRequestPage() {
+  const { id = "" } = useParams();
+  const navigate = useNavigate();
+  const { session } = useSupabaseSession();
+  const [request, setRequest] = useState<WantedRequest | null>(null);
+  const [matches, setMatches] = useState<ListingMatch[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [actionBusy, setActionBusy] = useState(false);
+  const isOwner = request?.requesterId === session?.user.id;
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    getWantedRequest(id)
+      .then(async (loadedRequest) => {
+        if (!active) return;
+        setRequest(loadedRequest);
+        if (loadedRequest?.status === "open") {
+          const results = await getListingMatches(loadedRequest);
+          if (active) setMatches(results);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active) setError(getErrorMessage(cause));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [id]);
+
+  async function closeRequest() {
+    if (!request) return;
+    setActionBusy(true);
+    setError("");
+    try {
+      await closeWantedRequest(request.id);
+      setRequest({ ...request, status: "closed" });
+      setMatches([]);
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function removeRequest() {
+    if (!request || !window.confirm("Delete this wanted request? This cannot be undone.")) return;
+    setActionBusy(true);
+    setError("");
+    try {
+      await deleteWantedRequest(request.id);
+      navigate("/want-board");
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  if (loading) return <PageFrame><p className="async-state" role="status">Finding relevant listings…</p></PageFrame>;
+  if (!request) return <PageFrame>{error && <StatusNotice tone="warning">{error}</StatusNotice>}<EmptyState title="This request is not available." description="It may have been removed, closed, or the address may be wrong." action={<ButtonLink to="/want-board">Back to Want Board</ButtonLink>} /></PageFrame>;
   return (
     <PageFrame>
-      <PageIntro title="A need meets a spare." description="Compare wanted posts with the listings already in the preview." />
-      <div className="match-selector">
-        <label htmlFor="match-post">Choose a wanted post</label>
-        <select id="match-post" value={selected} onChange={(event) => setSelected(event.target.value)}>{wanted.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select>
+      <PageIntro title={request.title} description={request.details} action={isOwner && <div className="wanted-detail-actions">
+        <ButtonLink to={`/want-board/${request.id}/edit`} variant="secondary">Edit request</ButtonLink>
+        {request.status === "open" && <button className="button button-secondary" type="button" disabled={actionBusy} onClick={() => void closeRequest()}>Close request</button>}
+        <button className="text-button" type="button" disabled={actionBusy} onClick={() => void removeRequest()}>Delete</button>
+      </div>} />
+      {error && <StatusNotice tone="warning">{error}</StatusNotice>}
+      <div className="match-summary">
+        <span>{request.category} · {request.status}</span>
+        <p>Posted by {request.requesterName}. Preferred condition: {request.preferredCondition === "any" ? "any" : request.preferredCondition.replace("_", " ")}.</p>
+        <p>Methods: {request.preferredModes.length ? request.preferredModes.join(", ") : "any"}{request.maxBudget !== undefined ? ` · Budget up to ${request.currency} ${request.maxBudget.toFixed(2)}` : ""}{request.requiredDate ? ` · Needed by ${new Date(`${request.requiredDate}T00:00:00`).toLocaleDateString()}` : ""}</p>
+        {request.notes && <p>{request.notes}</p>}
       </div>
-      {post && <div className="match-summary"><span>{post.category}</span><h2>{post.title}</h2><p>{post.details}</p></div>}
-      {matched.length ? (
-        <><SectionHeading title="Possible listings" /><div className="listing-grid">{matched.map((listing) => <ListingCard key={listing.id} listing={listing} />)}</div></>
-      ) : (
-        <EmptyState title="No close match in this preview." description="A different category or a real campus listing may fit. Keep the request on the Want Board." action={<ButtonLink to="/want-board">Back to Want Board</ButtonLink>} />
-      )}
-      <p className="sample-note">Matches are category-based examples, not personalized recommendations.</p>
+      {request.status === "open" && (matches.length ? (
+        <section>
+          <SectionHeading title="Suggested listings" >A transparent keyword and preference score ranks these available items.</SectionHeading>
+          <div className="matched-listings">{matches.map((match) => (
+            <div className="matched-listing" key={match.listing.id}>
+              <div className="match-relevance"><strong>{match.percentage}%</strong><span>match</span></div>
+              <div><ListingCard listing={match.listing} /><ul className="match-reasons">{match.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul></div>
+            </div>
+          ))}</div>
+        </section>
+      ) : <EmptyState title="No matching listings yet." description="New available listings will be checked against this request automatically." action={<ButtonLink to="/marketplace" variant="secondary">Browse listings</ButtonLink>} />)}
+    </PageFrame>
+  );
+}
+
+export function MatchesPage() {
+  const { session } = useSupabaseSession();
+  const [wanted, setWanted] = useState<WantedRequest[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [matches, setMatches] = useState<ListingMatch[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getWantedRequests()
+      .then((requests) => {
+        if (!active) return;
+        const ownRequests = requests.filter((request) =>
+          request.status === "open" && request.requesterId === session?.user.id,
+        );
+        setWanted(ownRequests);
+        setSelectedId(ownRequests[0]?.id ?? "");
+      })
+      .catch((cause: unknown) => {
+        if (active) setError(getErrorMessage(cause));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [session?.user.id]);
+
+  const selected = wanted.find((item) => item.id === selectedId);
+  useEffect(() => {
+    let active = true;
+    setMatches([]);
+    if (selected) {
+      getListingMatches(selected)
+        .then((results) => { if (active) setMatches(results); })
+        .catch((cause: unknown) => { if (active) setError(getErrorMessage(cause)); });
+    }
+    return () => { active = false; };
+  }, [selectedId, wanted]);
+
+  if (loading) return <PageFrame><p className="async-state" role="status">Loading your matches…</p></PageFrame>;
+  return (
+    <PageFrame>
+      <PageIntro title="A need meets a spare." description="Your open requests are compared with currently available student listings." />
+      {error && <StatusNotice tone="warning">{error}</StatusNotice>}
+      {wanted.length ? <>
+        <div className="match-selector"><label htmlFor="match-post">Choose one of your open requests</label>
+          <select id="match-post" value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>{wanted.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select>
+        </div>
+        {selected && <div className="match-summary"><span>{selected.category}</span><h2>{selected.title}</h2><p>{selected.details}</p></div>}
+        {matches.length ? <div className="listing-grid">{matches.map((match) => (
+          <div className="matched-listing" key={match.listing.id}>
+            <div className="match-relevance"><strong>{match.percentage}%</strong><span>match</span></div>
+            <div><ListingCard listing={match.listing} /><ul className="match-reasons">{match.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul></div>
+          </div>
+        ))}</div> : <EmptyState title="No close match yet." description="We'll check new listings as they become available." action={<ButtonLink to="/want-board/new">Post a request</ButtonLink>} />}
+      </> : <EmptyState title="Start with a request." description="Post something you need and we will compare it with available listings." action={<ButtonLink to="/want-board/new">Post a request</ButtonLink>} />}
+      <p className="sample-note">Scores use weighted category, keyword, budget, condition, transaction-method, and availability rules. No AI model is used.</p>
     </PageFrame>
   );
 }
@@ -994,17 +1294,72 @@ export function RequestsPage() {
 }
 
 export function NotificationsPage() {
-  const { notices, markNoticeRead } = useReUse();
+  const [notifications, setNotifications] = useState<Awaited<ReturnType<typeof getMyNotifications>>>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getMyNotifications()
+      .then((rows) => { if (active) setNotifications(rows); })
+      .catch((cause: unknown) => { if (active) setError(getErrorMessage(cause)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  async function markRead(id: string) {
+    setError("");
+    try {
+      await markNotificationRead(id);
+      setNotifications((current) => current.map((notification) =>
+        notification.id === id ? { ...notification, read_at: new Date().toISOString() } : notification,
+      ));
+      window.dispatchEvent(new Event("reuseu-notifications-updated"));
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    }
+  }
+
+  function notificationCopy(eventType: string, payload: unknown): { title: string; description: string; wantedRequestId?: string } {
+    const data = payload && typeof payload === "object" && !Array.isArray(payload)
+      ? payload as Record<string, unknown>
+      : {};
+    const wantedTitle = typeof data.wanted_title === "string" ? data.wanted_title : "a student request";
+    const listingTitle = typeof data.listing_title === "string" ? data.listing_title : "a campus listing";
+    const wantedRequestId = typeof data.wanted_request_id === "string" ? data.wanted_request_id : undefined;
+    if (eventType === "wanted_request_match") {
+      return { title: "A request may fit your listing", description: `Someone is looking for “${wantedTitle}”.`, wantedRequestId };
+    }
+    if (eventType === "wanted_listing_match") {
+      return { title: "A listing may fit your request", description: `“${listingTitle}” may be relevant to what you need.`, wantedRequestId };
+    }
+    const titles: Record<string, string> = {
+      transaction_requested: "A student requested your item",
+      transaction_accepted: "Your request was accepted",
+      transaction_declined: "A request was declined",
+      transaction_cancelled: "A request was cancelled",
+      transaction_completed: "A handoff was completed",
+      campaign_update: "A campus update",
+    };
+    return { title: titles[eventType] ?? "A ReUseU update", description: "Open the related page to see the latest details.", wantedRequestId };
+  }
+
   return (
     <PageFrame>
-      <PageIntro title="A note from your campus." description="Request updates and useful reminders appear here." />
-      {notices.length ? <div className="notice-list">{notices.map((notice) => (
-        <article className={`notice-row${notice.read ? " is-read" : ""}`} key={notice.id}>
-          <div className="notice-copy"><h2>{notice.title}</h2><p>{notice.description}</p></div>
-          <div className="notice-actions">{!notice.read && <span className="notice-unread">Unread</span>}<button type="button" className="text-button" onClick={() => markNoticeRead(notice.id)} disabled={notice.read}>{notice.read ? "Read" : "Mark as read"}</button></div>
+      <PageIntro title="A note from your campus." description="Request updates and possible matches appear here." />
+      {error && <StatusNotice tone="warning">{error}</StatusNotice>}
+      {loading ? <p className="async-state" role="status">Loading notifications…</p> : notifications.length ? <div className="notice-list">{notifications.map((notification) => {
+        const copy = notificationCopy(notification.event_type, notification.payload);
+        return <article className={`notice-row${notification.read_at ? " is-read" : ""}`} key={notification.id}>
+          <div className="notice-copy"><h2>{copy.title}</h2><p>{copy.description}</p>
+            <div className="notification-links">
+              {notification.listing_id && <Link to={`/listing/${notification.listing_id}`}>View listing</Link>}
+              {copy.wantedRequestId && <Link to={`/want-board/${copy.wantedRequestId}`}>View wanted request</Link>}
+            </div>
+          </div>
+          <div className="notice-actions">{!notification.read_at && <span className="notice-unread">Unread</span>}<button type="button" className="text-button" onClick={() => void markRead(notification.id)} disabled={Boolean(notification.read_at)}>{notification.read_at ? "Read" : "Mark as read"}</button></div>
         </article>
-      ))}</div> : <EmptyState title="You are all caught up." description="New request and listing updates will appear here." />}
-      <p className="sample-note">Preview notifications are examples and are not delivered by email.</p>
+      })}</div> : <EmptyState title="You are all caught up." description="New requests and listing matches will appear here." />}
     </PageFrame>
   );
 }
