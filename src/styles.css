@@ -3282,6 +3282,53 @@ textarea:focus-visible {
   gap: var(--space-md);
 }
 
+.trust-report {
+  margin-block-start: var(--space-lg);
+  padding-block-start: var(--space-sm);
+  border-top: 1px solid var(--color-rule);
+  font: 500 var(--text-sm)/1.4 var(--font-display);
+}
+
+.trust-report summary {
+  width: fit-content;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--color-ink-2);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.trust-report[open] .editorial-form {
+  max-width: 560px;
+  margin-block: var(--space-md);
+}
+
+.trust-report .editorial-form {
+  gap: var(--space-md);
+}
+
+.transaction-review-form {
+  max-width: 560px;
+  margin-block-start: var(--space-md);
+  padding-block-start: var(--space-md);
+  border-top: 1px solid var(--color-rule);
+}
+
+.transaction-review-form h3 {
+  font: 700 var(--text-lg)/1.2 var(--font-display);
+}
+
+.admin-queue > .editorial-form {
+  max-width: 680px;
+  padding-block: var(--space-lg);
+}
+
+.request-list-card > .editorial-form {
+  margin-block-start: var(--space-md);
+}
+
 @media (max-width: 700px) {
   .listing-pagination {
     flex-wrap: wrap;

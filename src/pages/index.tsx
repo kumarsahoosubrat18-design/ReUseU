@@ -33,6 +33,8 @@ import { getListingCategories } from "../services/listings.service";
 import { closeWantedRequest, createWantedRequest, deleteWantedRequest, getWantedRequest, getWantedRequests, updateWantedRequest } from "../services/wanted-requests.service";
 import { getListingMatches, type ListingMatch } from "../services/matching.service";
 import { getMyNotifications, markNotificationRead } from "../services/notifications.service";
+import { getOpenReports, submitReport } from "../services/reports.service";
+import { announceCampaign, reviewReport } from "../services/moderation.service";
 
 function PageFrame({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <main className={`page-frame container ${className}`}>{children}</main>;
@@ -1038,6 +1040,42 @@ export function MatchesPage() {
   );
 }
 
+function ReviewAbuseReport({ reviewId }: { reviewId: string }) {
+  const [details, setDetails] = useState("");
+  const [error, setError] = useState("");
+  const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSubmitting(true);
+    setError("");
+    try {
+      await submitReport({ reviewId, reason: "abusive_review", details });
+      setSubmitted(true);
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <details className="trust-report">
+      <summary>Report this review</summary>
+      {submitted ? <p role="status">Thanks. Your report was sent to the moderation team.</p> : (
+        <form className="editorial-form" onSubmit={submit}>
+          <Field label="Why should this review be reviewed?" id={`review-report-${reviewId}`}>
+            <textarea id={`review-report-${reviewId}`} rows={3} maxLength={2000} value={details} onChange={(event) => setDetails(event.target.value)} required />
+          </Field>
+          {error && <p className="form-result" role="alert">{error}</p>}
+          <button className="button button-secondary" type="submit" disabled={submitting}>{submitting ? "Sending…" : "Send report"}</button>
+        </form>
+      )}
+    </details>
+  );
+}
+
 export function ProfilePage() {
   const [message, setMessage] = useState("");
   const [profile, setProfile] = useState<Awaited<ReturnType<typeof getMyProfile>> | null>(null);
@@ -1215,6 +1253,7 @@ export function ProfilePage() {
             <blockquote className="profile-review" key={review.id}>
               <p>{review.comment || "No written comment."}</p>
               <footer>{review.rating}/5 · {new Date(review.created_at).toLocaleDateString()}</footer>
+              <ReviewAbuseReport reviewId={review.id} />
             </blockquote>
           )) : <p>No reviews yet. Reviews from completed exchanges will appear here.</p>}
           <p>Keep phone numbers, room numbers, and student IDs out of your public profile. Campus and hostel information stays private.</p>
@@ -1327,6 +1366,12 @@ export function NotificationsPage() {
     const wantedTitle = typeof data.wanted_title === "string" ? data.wanted_title : "a student request";
     const listingTitle = typeof data.listing_title === "string" ? data.listing_title : "a campus listing";
     const wantedRequestId = typeof data.wanted_request_id === "string" ? data.wanted_request_id : undefined;
+    if (eventType === "campaign_update") {
+      return {
+        title: typeof data.title === "string" ? data.title : "A campus announcement",
+        description: typeof data.message === "string" ? data.message : "There is an update from your campus.",
+      };
+    }
     if (eventType === "wanted_request_match") {
       return { title: "A request may fit your listing", description: `Someone is looking for “${wantedTitle}”.`, wantedRequestId };
     }
@@ -1336,12 +1381,17 @@ export function NotificationsPage() {
     const titles: Record<string, string> = {
       transaction_requested: "A student requested your item",
       transaction_accepted: "Your request was accepted",
+      transaction_rejected: "A request was rejected",
       transaction_declined: "A request was declined",
       transaction_cancelled: "A request was cancelled",
+      transaction_expired: "A request expired",
       transaction_completed: "A handoff was completed",
-      campaign_update: "A campus update",
+      review_received: "You received a new review",
     };
-    return { title: titles[eventType] ?? "A ReUseU update", description: "Open the related page to see the latest details.", wantedRequestId };
+    const description = eventType === "review_received" && typeof data.rating === "number"
+      ? `A student left you a ${data.rating}-star review.`
+      : "Open the related page to see the latest details.";
+    return { title: titles[eventType] ?? "A ReUseU update", description, wantedRequestId };
   }
 
   return (
@@ -1355,6 +1405,7 @@ export function NotificationsPage() {
             <div className="notification-links">
               {notification.listing_id && <Link to={`/listing/${notification.listing_id}`}>View listing</Link>}
               {copy.wantedRequestId && <Link to={`/want-board/${copy.wantedRequestId}`}>View wanted request</Link>}
+              {notification.transaction_request_id && <Link to="/requests">View transaction</Link>}
             </div>
           </div>
           <div className="notice-actions">{!notification.read_at && <span className="notice-unread">Unread</span>}<button type="button" className="text-button" onClick={() => void markRead(notification.id)} disabled={Boolean(notification.read_at)}>{notification.read_at ? "Read" : "Mark as read"}</button></div>
@@ -1443,17 +1494,112 @@ export function ImpactPage() {
 
 export function AdminPage() {
   const [tab, setTab] = useState("Reports");
-  const tabs = ["Reports", "Listings", "Members"];
+  const [reports, setReports] = useState<Awaited<ReturnType<typeof getOpenReports>>>([]);
+  const [loading, setLoading] = useState(true);
+  const [actingId, setActingId] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [announcementCount, setAnnouncementCount] = useState<number | null>(null);
+  const tabs = ["Reports", "Campaign announcements"];
+
+  async function loadReports() {
+    setReports(await getOpenReports());
+  }
+
+  useEffect(() => {
+    let active = true;
+    loadReports()
+      .catch((cause: unknown) => { if (active) setError(getErrorMessage(cause)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  async function handleReportReview(event: FormEvent<HTMLFormElement>, reportId: string) {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    setActingId(reportId);
+    setError("");
+    setNotice("");
+    try {
+      await reviewReport(
+        reportId,
+        String(formData.get("status")) as "in_review" | "actioned" | "dismissed",
+        String(formData.get("reason") ?? ""),
+      );
+      await loadReports();
+      setNotice("Report status and moderation note saved.");
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    } finally {
+      setActingId("");
+    }
+  }
+
+  async function handleAnnouncement(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    setError("");
+    setNotice("");
+    setAnnouncementCount(null);
+    try {
+      const count = await announceCampaign(
+        String(formData.get("title") ?? ""),
+        String(formData.get("message") ?? ""),
+      );
+      setAnnouncementCount(count);
+      setNotice(`Announcement sent to ${count} verified students.`);
+      form.reset();
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    }
+  }
+
   return (
     <PageFrame className="admin-page">
       <PageIntro title="Keep the exchange in good shape." description="A moderator workspace for reports, listings, and member support." />
-      <StatusNotice tone="warning">Admin access is not connected. These controls do not change real accounts or listings.</StatusNotice>
-      <div className="admin-toolbar"><div className="tab-list" role="tablist" aria-label="Admin sections">{tabs.map((item) => <button key={item} type="button" role="tab" aria-selected={tab === item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{item}</button>)}</div><button className="button button-secondary" type="button" disabled title="Admin service is not connected">Export report</button></div>
+      {error && <StatusNotice tone="warning">{error}</StatusNotice>}
+      {notice && <StatusNotice tone="success">{notice}</StatusNotice>}
+      <div className="admin-toolbar"><div className="tab-list" role="tablist" aria-label="Admin sections">{tabs.map((item) => <button key={item} type="button" role="tab" aria-selected={tab === item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{item}</button>)}</div></div>
       <section className="admin-queue">
-        <div className="admin-queue-head"><div><h2>{tab} queue</h2><p>Restricted to authorized university moderators.</p></div><span className="queue-status">Unavailable</span></div>
-        <EmptyState title={`No ${tab.toLowerCase()} data is connected.`} description="Connect the approved moderation service to load real records. No sample student data is shown here." />
+        {tab === "Reports" ? <>
+          <div className="admin-queue-head"><div><h2>Reports queue</h2><p>Only authorized administrators can review reports.</p></div><span className="queue-status">{reports.length} open</span></div>
+          {loading ? <p className="async-state" role="status">Loading reports…</p> : reports.length ? (
+            <div className="request-list">{reports.map((report) => <article className="request-list-card" key={report.id}>
+              <h3>{report.reason.replace(/_/g, " ")}</h3>
+              <p>Reported {report.listing_id ? "listing" : report.review_id ? "review" : "student"}: <strong>{report.targetTitle ?? report.targetName}</strong></p>
+              {report.targetReview && <blockquote className="profile-review">
+                <p>{report.targetReview.comment || "No written comment."}</p>
+                <footer>{report.targetReview.rating}/5</footer>
+              </blockquote>}
+              {report.details && <p>{report.details}</p>}
+              <p>{new Date(report.created_at).toLocaleString()} · {report.status.replace("_", " ")}</p>
+              <form className="editorial-form" onSubmit={(event) => void handleReportReview(event, report.id)}>
+                <Field label="Action" id={`report-status-${report.id}`}>
+                  <select name="status" defaultValue="in_review">
+                    <option value="in_review">Start review</option>
+                    <option value="actioned">Action taken</option>
+                    <option value="dismissed">Dismiss report</option>
+                  </select>
+                </Field>
+                <Field label="Moderator note" id={`report-reason-${report.id}`}>
+                  <textarea name="reason" rows={2} minLength={1} maxLength={1000} required placeholder="Record the reason for this action." />
+                </Field>
+                <button className="button button-secondary" type="submit" disabled={actingId === report.id}>{actingId === report.id ? "Saving…" : "Save review"}</button>
+              </form>
+            </article>)}</div>
+          ) : !error ? <EmptyState title="No open reports." description="New listing and student reports will appear here for administrator review." /> : null}
+        </> : <>
+          <div className="admin-queue-head"><div><h2>Campaign announcement</h2><p>Send a persistent in-app notice to verified students.</p></div></div>
+          <form className="editorial-form" onSubmit={(event) => void handleAnnouncement(event)}>
+            <Field label="Announcement title" id="campaign-title"><input id="campaign-title" name="title" maxLength={120} required /></Field>
+            <Field label="Message" id="campaign-message"><textarea id="campaign-message" name="message" rows={5} maxLength={1000} required /></Field>
+            <button className="button button-primary" type="submit">Send announcement</button>
+          </form>
+          {announcementCount !== null && <p className="fine-print">{announcementCount} notification records created.</p>}
+        </>}
       </section>
-      <section className="admin-guard"><ShieldCheck size={20} /><p>Moderator roles must be assigned by a trusted administrator and enforced by the database.</p></section>
+      <section className="admin-guard"><ShieldCheck size={20} /><p>Report access, moderation actions, and announcements are enforced by administrator-only database functions.</p></section>
     </PageFrame>
   );
 }

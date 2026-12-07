@@ -9,6 +9,7 @@ export type StudentTransactionRequest = {
   id: string;
   listingId: string;
   listing: Listing | null;
+  method: TransactionRow["method"];
   status: TransactionRow["status"];
   direction: "Sent" | "Received";
   counterpartyId: string;
@@ -16,8 +17,10 @@ export type StudentTransactionRequest = {
   message: string | null;
   exchangeOffer: string | null;
   createdAt: string;
+  expiresAt: string;
   currentParticipantCompleted: boolean;
   otherParticipantCompleted: boolean;
+  reviewSubmitted: boolean;
 };
 
 export async function getMyTransactionRequests(): Promise<StudentTransactionRequest[]> {
@@ -25,6 +28,8 @@ export async function getMyTransactionRequests(): Promise<StudentTransactionRequ
   const { data: { user }, error: userError } = await client.auth.getUser();
   if (userError) throw userError;
   if (!user) throw new Error("Sign in to load transaction requests.");
+  const { error: expiryError } = await client.rpc("expire_my_transaction_requests");
+  if (expiryError) throw expiryError;
 
   const [outgoingResult, ownedListingsResult] = await Promise.all([
     client.from("transaction_requests").select("*").eq("requester_id", user.id),
@@ -51,15 +56,23 @@ export async function getMyTransactionRequests(): Promise<StudentTransactionRequ
   const listingIds = [...new Set(rows.map((row) => row.listing_id))];
   const listingRows = await getListingsByIds(listingIds);
   const listingById = new Map(listingRows.map((listing) => [listing.id, listing]));
+  const reviewsResult = rows.length
+    ? await client.from("reviews")
+      .select("transaction_request_id")
+      .eq("reviewer_id", user.id)
+      .in("transaction_request_id", rows.map((row) => row.id))
+    : { data: [], error: null };
+  if (reviewsResult.error) throw reviewsResult.error;
+  const reviewedRequestIds = new Set(reviewsResult.data.map((review) => review.transaction_request_id));
   const profileIds = [...new Set([
     ...rows.map((row) => row.requester_id),
     ...listingRows.flatMap((listing) => listing.sellerId ? [listing.sellerId] : []),
   ])];
-  const { data: profiles, error: profilesError } = await client
-    .from("student_public_profiles")
-    .select("id, full_name")
-    .in("id", profileIds);
-  if (profilesError) throw profilesError;
+  const profilesResult = profileIds.length
+    ? await client.from("student_public_profiles").select("id, full_name").in("id", profileIds)
+    : { data: [], error: null };
+  if (profilesResult.error) throw profilesResult.error;
+  const profiles = profilesResult.data;
   const profileNames = new Map(profiles.map((profile) => [profile.id, profile.full_name]));
 
   return rows.map((row) => {
@@ -69,6 +82,7 @@ export async function getMyTransactionRequests(): Promise<StudentTransactionRequ
       id: row.id,
       listingId: row.listing_id,
       listing,
+      method: row.method,
       status: row.status,
       direction: row.direction,
       counterpartyId,
@@ -76,12 +90,14 @@ export async function getMyTransactionRequests(): Promise<StudentTransactionRequ
       message: row.message,
       exchangeOffer: row.exchange_offer,
       createdAt: row.created_at,
+      expiresAt: row.expires_at,
       currentParticipantCompleted: row.direction === "Sent"
         ? row.requester_completed_at !== null
         : row.owner_completed_at !== null,
       otherParticipantCompleted: row.direction === "Sent"
         ? row.owner_completed_at !== null
         : row.requester_completed_at !== null,
+      reviewSubmitted: reviewedRequestIds.has(row.id),
     };
   });
 }
@@ -115,12 +131,37 @@ export async function createTransactionRequest(input: {
 
 export async function respondToTransactionRequest(
   requestId: string,
-  decision: "accepted" | "declined",
+  decision: "accepted" | "rejected",
 ): Promise<void> {
   const { error } = await requireSupabaseClient().rpc("respond_to_transaction_request", {
     p_request_id: requestId,
     p_decision: decision,
   });
+  if (error) throw error;
+}
+
+export async function submitTransactionReview(input: {
+  requestId: string;
+  revieweeId: string;
+  rating: number;
+  comment?: string;
+}): Promise<void> {
+  const client = requireSupabaseClient();
+  const { data: { user }, error: userError } = await client.auth.getUser();
+  if (userError) throw userError;
+  if (!user) throw new Error("Sign in to leave a review.");
+  if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) {
+    throw new Error("Choose a rating from 1 to 5.");
+  }
+
+  const { error } = await client.from("reviews").insert({
+    transaction_request_id: input.requestId,
+    reviewer_id: user.id,
+    reviewee_id: input.revieweeId,
+    rating: input.rating,
+    comment: input.comment?.trim() || null,
+  });
+  if (error?.code === "23505") throw new Error("You have already reviewed this completed transaction.");
   if (error) throw error;
 }
 

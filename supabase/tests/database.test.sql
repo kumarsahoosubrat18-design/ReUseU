@@ -2,7 +2,7 @@ create extension if not exists pgtap with schema extensions;
 
 begin;
 
-select extensions.plan(51);
+select extensions.plan(66);
 
 select extensions.ok(has_column('public', 'listings', 'original_price_minor'), 'listings store an optional replacement value');
 select extensions.ok(has_column('public', 'listings', 'meeting_location'), 'listings store a public handover location');
@@ -10,6 +10,25 @@ select extensions.ok(has_column('public', 'listings', 'availability_notes'), 'li
 select extensions.ok(has_column('public', 'listings', 'additional_details'), 'listings store optional item details');
 select extensions.ok(has_column('public', 'listings', 'lending_duration'), 'lending listings store duration');
 select extensions.ok(has_column('public', 'listings', 'creation_key'), 'listing creation supports idempotent retries');
+select extensions.ok(has_column('public', 'transaction_requests', 'expires_at'), 'pending requests have an expiry deadline');
+select extensions.ok(has_column('public', 'transaction_requests', 'method'), 'requests retain their transaction method');
+select extensions.ok(has_column('public', 'reports', 'review_id'), 'abusive reviews can be attached to moderation reports');
+select extensions.ok(
+  exists (select 1 from pg_indexes where schemaname = 'public' and indexname = 'transaction_requests_one_accepted_per_listing'),
+  'at most one request can be accepted for a listing'
+);
+select extensions.ok(
+  (select pg_get_constraintdef(oid) like '%rejected%' and pg_get_constraintdef(oid) like '%expired%'
+   from pg_constraint where conrelid = 'public.transaction_requests'::regclass
+     and conname = 'transaction_requests_status_check'),
+  'request status supports rejected and expired terminal states'
+);
+select extensions.ok(
+  (select pg_get_constraintdef(oid) like '%review_received%' and pg_get_constraintdef(oid) like '%campaign_update%'
+   from pg_constraint where conrelid = 'public.notifications'::regclass
+     and conname = 'notifications_event_type_check'),
+  'notifications support reviews and campaign announcements'
+);
 select extensions.ok(has_column('public', 'listings', 'search_document'), 'listings have a full-text search document');
 select extensions.ok(has_column('public', 'wanted_requests', 'preferred_condition'), 'wanted requests store condition preferences');
 select extensions.ok(has_column('public', 'wanted_requests', 'preferred_modes'), 'wanted requests store transaction-method preferences');
@@ -271,6 +290,20 @@ select set_config(
   '{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}',
   true
 );
+insert into public.reports (reporter_id, review_id, reason, details)
+select auth.uid(), review.id, 'abusive_review', 'This review includes inappropriate personal information.'
+from public.reviews as review
+where review.transaction_request_id = '00000000-0000-4000-8000-000000000031';
+select extensions.is(
+  (
+    select count(*) from public.reports
+    where reporter_id = auth.uid()
+      and reason = 'abusive_review'
+      and review_id = (select id from public.reviews where transaction_request_id = '00000000-0000-4000-8000-000000000031')
+  ),
+  1::bigint,
+  'the student targeted by a review can submit it to moderation'
+);
 select extensions.is(
   (
     select count(*) from public.notifications
@@ -326,10 +359,93 @@ select extensions.is(
   'a student can delete their own wanted request'
 );
 
+insert into public.transaction_requests (id, listing_id, requester_id, message)
+values (
+  '00000000-0000-4000-8000-000000000031',
+  '00000000-0000-4000-8000-000000000011',
+  auth.uid(),
+  'Could we arrange a campus handoff?'
+);
+select extensions.is(
+  (select status || ':' || method from public.transaction_requests where id = '00000000-0000-4000-8000-000000000031'),
+  'pending:purchase',
+  'a verified student can create a purchase request with a listing-derived method'
+);
+
 select set_config(
   'request.jwt.claims',
   '{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}',
   true
+);
+select extensions.is(
+  public.respond_to_transaction_request('00000000-0000-4000-8000-000000000031', 'accepted'),
+  'accepted',
+  'the listing owner can accept a pending request'
+);
+select extensions.ok(
+  (select status = 'accepted' from public.transaction_requests where id = '00000000-0000-4000-8000-000000000031')
+    and (select status = 'reserved' from public.listings where id = '00000000-0000-4000-8000-000000000011'),
+  'acceptance atomically reserves its listing'
+);
+select extensions.is(
+  public.complete_transaction_request('00000000-0000-4000-8000-000000000031'),
+  'awaiting_other_participant',
+  'the first participant confirmation does not complete a handoff'
+);
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000002","role":"authenticated"}',
+  true
+);
+select extensions.is(
+  public.complete_transaction_request('00000000-0000-4000-8000-000000000031'),
+  'completed',
+  'both participants must confirm before a handoff is complete'
+);
+insert into public.reviews (transaction_request_id, reviewer_id, reviewee_id, rating, comment)
+values (
+  '00000000-0000-4000-8000-000000000031',
+  auth.uid(),
+  '00000000-0000-4000-8000-000000000001',
+  5,
+  'Clear communication and an easy handoff.'
+);
+select extensions.is(
+  (select average_rating from public.student_public_profiles where id = '00000000-0000-4000-8000-000000000001'),
+  5.00::numeric,
+  'a completed participant review contributes to the public average'
+);
+select extensions.throws_ok(
+  $$
+    insert into public.reviews (transaction_request_id, reviewer_id, reviewee_id, rating, comment)
+    values (
+      '00000000-0000-4000-8000-000000000031',
+      auth.uid(),
+      '00000000-0000-4000-8000-000000000001',
+      4,
+      'A second review.'
+    )
+  $$,
+  '23505',
+  'duplicate key value violates unique constraint "reviews_one_per_participant"',
+  'a participant cannot submit a duplicate review'
+);
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}',
+  true
+);
+select extensions.is(
+  (
+    select count(*) from public.notifications
+    where recipient_id = auth.uid()
+      and event_type = 'review_received'
+      and transaction_request_id = '00000000-0000-4000-8000-000000000031'
+  ),
+  1::bigint,
+  'a new review creates a persistent notification for its recipient'
 );
 select extensions.is(
   (

@@ -25,3 +25,12 @@ export async function moderateListing(
   });
   if (error) throw error;
 }
+
+export async function announceCampaign(title: string, message: string): Promise<number> {
+  const { data, error } = await requireSupabaseClient().rpc("announce_campaign", {
+    p_title: title.trim(),
+    p_message: message.trim(),
+  });
+  if (error) throw error;
+  return data;
+}

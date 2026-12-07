@@ -19,9 +19,10 @@ import { removeListingImage, uploadListingImage, validateListingImage } from "..
 import { createProfilePhotoUrl } from "../services/profile-photos.service";
 import { getPublicStudentProfile } from "../services/profiles.service";
 import { getMyWantedRequestCount } from "../services/wanted-requests.service";
+import { submitReport } from "../services/reports.service";
 import {
   cancelTransactionRequest, confirmTransactionHandoff, createTransactionRequest,
-  getMyTransactionRequests, respondToTransactionRequest,
+  getMyTransactionRequests, respondToTransactionRequest, submitTransactionReview,
 } from "../services/transactions.service";
 import { getWantedMatches, type WantedMatch } from "../services/matching.service";
 import type { ExchangeMode, Listing } from "../types/app";
@@ -30,6 +31,14 @@ import type { Database } from "../types/database.types";
 type DbListingMode = Database["public"]["Tables"]["listings"]["Row"]["mode"];
 type DbCondition = Database["public"]["Tables"]["listings"]["Row"]["condition"];
 type DbStatus = Database["public"]["Tables"]["listings"]["Row"]["status"];
+type TransactionMethod = Database["public"]["Tables"]["transaction_requests"]["Row"]["method"];
+
+const transactionMethodLabels: Record<TransactionMethod, string> = {
+  purchase: "Purchase",
+  donation: "Donation",
+  borrow: "Borrow",
+  exchange: "Exchange",
+};
 
 const modeToDatabase: Record<ExchangeMode, DbListingMode> = {
   Sale: "sale",
@@ -86,6 +95,147 @@ function formatPrice(amount: number | undefined, currency?: string): string {
   } catch {
     return `${amount.toFixed(2)} ${currency}`;
   }
+}
+
+function ListingReportForm({ listingId }: { listingId: string }) {
+  const [reason, setReason] = useState("suspicious_listing");
+  const [details, setDetails] = useState("");
+  const [error, setError] = useState("");
+  const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSubmitting(true);
+    setError("");
+    try {
+      await submitReport({ listingId, reason: reason as "suspicious_listing" | "misleading_description" | "inappropriate_content" | "fraudulent_behavior", details });
+      setSubmitted(true);
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <details className="trust-report">
+      <summary>Report this listing</summary>
+      {submitted ? <p role="status">Thanks. Your report was sent to the moderation team.</p> : (
+        <form className="editorial-form" onSubmit={submit}>
+          <Field label="Reason" id={`report-listing-${listingId}`}>
+            <select id={`report-listing-${listingId}`} value={reason} onChange={(event) => setReason(event.target.value)}>
+              <option value="suspicious_listing">Suspicious listing</option>
+              <option value="misleading_description">Misleading description</option>
+              <option value="inappropriate_content">Inappropriate content</option>
+              <option value="fraudulent_behavior">Fraudulent behavior</option>
+            </select>
+          </Field>
+          <Field label="Details (optional)" id={`report-details-${listingId}`}>
+            <textarea id={`report-details-${listingId}`} rows={3} maxLength={2000} value={details} onChange={(event) => setDetails(event.target.value)} />
+          </Field>
+          {error && <p className="form-result" role="alert">{error}</p>}
+          <button className="button button-secondary" type="submit" disabled={submitting}>{submitting ? "Sending…" : "Send report"}</button>
+        </form>
+      )}
+    </details>
+  );
+}
+
+function ProfileReportForm({ profileId }: { profileId: string }) {
+  const [reason, setReason] = useState<"inappropriate_content" | "fraudulent_behavior" | "harassment">("fraudulent_behavior");
+  const [details, setDetails] = useState("");
+  const [error, setError] = useState("");
+  const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSubmitting(true);
+    setError("");
+    try {
+      await submitReport({ reportedProfileId: profileId, reason, details });
+      setSubmitted(true);
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <details className="trust-report">
+      <summary>Report this profile</summary>
+      {submitted ? <p role="status">Thanks. Your report was sent to the moderation team.</p> : (
+        <form className="editorial-form" onSubmit={submit}>
+          <Field label="Reason" id={`report-profile-${profileId}`}>
+            <select id={`report-profile-${profileId}`} value={reason} onChange={(event) => setReason(event.target.value as typeof reason)}>
+              <option value="fraudulent_behavior">Fraudulent behavior</option>
+              <option value="inappropriate_content">Inappropriate content</option>
+              <option value="harassment">Harassment</option>
+            </select>
+          </Field>
+          <Field label="Details (optional)" id={`report-profile-details-${profileId}`}>
+            <textarea id={`report-profile-details-${profileId}`} rows={3} maxLength={2000} value={details} onChange={(event) => setDetails(event.target.value)} />
+          </Field>
+          {error && <p className="form-result" role="alert">{error}</p>}
+          <button className="button button-secondary" type="submit" disabled={submitting}>{submitting ? "Sending…" : "Send report"}</button>
+        </form>
+      )}
+    </details>
+  );
+}
+
+function TransactionReviewForm({
+  request,
+  onSubmitted,
+}: {
+  request: Awaited<ReturnType<typeof getMyTransactionRequests>>[number];
+  onSubmitted: () => void;
+}) {
+  const [rating, setRating] = useState("5");
+  const [comment, setComment] = useState("");
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSubmitting(true);
+    setError("");
+    try {
+      await submitTransactionReview({
+        requestId: request.id,
+        revieweeId: request.counterpartyId,
+        rating: Number(rating),
+        comment,
+      });
+      onSubmitted();
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <form className="editorial-form transaction-review-form" onSubmit={submit}>
+      <h3>Review this completed handoff</h3>
+      <Field label="Rating" id={`review-rating-${request.id}`}>
+        <select id={`review-rating-${request.id}`} value={rating} onChange={(event) => setRating(event.target.value)}>
+          <option value="5">5 — Excellent</option>
+          <option value="4">4 — Good</option>
+          <option value="3">3 — Okay</option>
+          <option value="2">2 — Poor</option>
+          <option value="1">1 — Very poor</option>
+        </select>
+      </Field>
+      <Field label="Written review (optional)" id={`review-comment-${request.id}`}>
+        <textarea id={`review-comment-${request.id}`} rows={3} maxLength={1000} value={comment} onChange={(event) => setComment(event.target.value)} />
+      </Field>
+      {error && <p className="form-result" role="alert">{error}</p>}
+      <button className="button button-secondary" type="submit" disabled={submitting}>{submitting ? "Submitting…" : "Submit review"}</button>
+    </form>
+  );
 }
 
 function Price({ listing }: { listing: Listing }) {
@@ -364,6 +514,9 @@ export function ListingDetailPage() {
   const currentImage = listing.images?.[selectedImage] ?? listing.images?.[0];
   const isOwner = session?.user.id === listing.sellerId;
   const canRequest = listing.status === "active" && !isOwner;
+  const requestAction = listing.mode === "Sale" ? "Purchase request"
+    : listing.mode === "Free" ? "Donation request"
+      : listing.mode === "Lend" ? "Borrow request" : "Exchange request";
 
   return (
     <PageFrame className="detail-page">
@@ -397,19 +550,22 @@ export function ListingDetailPage() {
             <StatusNotice>This listing is reserved while its request is being completed.</StatusNotice>
           ) : canRequest ? (
             <form className="request-box" onSubmit={requestItem}>
+              <h2>{requestAction}</h2>
               <label htmlFor="request-message">Add a note to your request</label>
               <textarea id="request-message" name="message" rows={3} maxLength={1000} placeholder="Ask a question or suggest a handoff." value={message} onChange={(event) => setMessage(event.target.value)} />
               {listing.mode === "Exchange" && <Field label="What are you offering in exchange?" id="exchange-offer" required>
                 <textarea id="exchange-offer" rows={2} maxLength={1000} value={exchangeOffer} onChange={(event) => setExchangeOffer(event.target.value)} required />
               </Field>}
               <div className="request-actions">
-                <button className="button button-primary" type="submit" disabled={requesting || requestCreated}>{requestCreated ? "Request sent" : requesting ? "Sending…" : "Request this item"}</button>
+                <button className="button button-primary" type="submit" disabled={requesting || requestCreated}>{requestCreated ? "Request sent" : requesting ? "Sending…" : requestAction}</button>
                 <button className={`button button-secondary${saved ? " is-saved" : ""}`} type="button" aria-pressed={saved} disabled={saving} onClick={() => toggleSaved(listing.id)}>{saved ? <Check size={16} /> : <Tag size={16} />} {saved ? "Saved" : "Save item"}</button>
               </div>
               {resultMessage && <p className="form-result" role="status">{resultMessage}</p>}
+              {listing.mode === "Sale" && <p className="fine-print">This is a purchase request only. ReUseU does not process payments or show payment confirmations; arrange payment directly with the other student.</p>}
               <p className="fine-print"><ShieldCheck size={14} /> Your contact details stay private until you choose to share them.</p>
             </form>
           ) : <StatusNotice tone="warning">This listing is not accepting new requests.</StatusNotice>}
+          {!isOwner && <ListingReportForm listingId={listing.id} />}
         </div>
       </div>
       <section className="detail-after">
@@ -708,6 +864,7 @@ export function ListingFormPage() {
 
 export function StudentProfilePage() {
   const { id = "" } = useParams();
+  const { session } = useSupabaseSession();
   const [profile, setProfile] = useState<Awaited<ReturnType<typeof getPublicStudentProfile>>>(null);
   const [listings, setListings] = useState<Listing[]>([]);
   const [avatarUrl, setAvatarUrl] = useState("");
@@ -754,6 +911,7 @@ export function StudentProfilePage() {
           </div>
         </div>
       </section>
+      {session?.user.id !== profile.id && <ProfileReportForm profileId={profile.id} />}
       <SectionHeading title="Items from this student" />
       {listings.length ? <div className="listing-grid">{listings.map((listing) => <ListingCard key={listing.id} listing={listing} />)}</div> : <EmptyState title="No active listings." description="This student does not have any available items right now." />}
     </PageFrame>
@@ -924,7 +1082,7 @@ export function RequestsPage() {
     setNotice("");
     try {
       if (action === "accept" || action === "decline") {
-        await respondToTransactionRequest(requestId, action === "accept" ? "accepted" : "declined");
+        await respondToTransactionRequest(requestId, action === "accept" ? "accepted" : "rejected");
       } else if (action === "cancel") {
         await cancelTransactionRequest(requestId);
       } else {
@@ -951,25 +1109,31 @@ export function RequestsPage() {
               {request.listing?.image && <img src={request.listing.image} width="72" height="72" alt="" />}
               <div>
                 {request.listing ? <h2><Link to={`/listing/${request.listingId}`}>{request.listing.title}</Link></h2> : <h2>Unavailable listing</h2>}
-                <p>{request.listing?.category ?? "Listing"} · {request.direction} · {new Date(request.createdAt).toLocaleDateString()}</p>
+                <p>{transactionMethodLabels[request.method]} · {request.listing?.category ?? "Listing"} · {request.direction} · {new Date(request.createdAt).toLocaleDateString()}</p>
               </div>
             </div>
             <p className="request-list-meta">{request.direction === "Sent" ? "Seller" : "Requested by"}: <Link to={`/students/${request.counterpartyId}`}>{request.counterpartyName}</Link></p>
             {request.message && <p>{request.message}</p>}
             {request.exchangeOffer && <p><strong>Exchange offer:</strong> {request.exchangeOffer}</p>}
+            {request.status === "pending" && <p>Request expires {new Date(request.expiresAt).toLocaleDateString()} if no decision is made.</p>}
             <div className="request-list-footer">
-              <span className={`request-status request-status-${request.status}`}>{request.status.replace("_", " ")}</span>
+              <span className={`request-status request-status-${request.status}`}>{request.status === "rejected" ? "Rejected" : request.status}</span>
               <div className="request-row-actions">
                 {request.status === "pending" && request.direction === "Received" && <>
                   <button className="text-button" type="button" disabled={actingId === request.id} onClick={() => act(request.id, "accept")}>Accept</button>
-                  <button className="text-button" type="button" disabled={actingId === request.id} onClick={() => act(request.id, "decline")}>Decline</button>
+                  <button className="text-button" type="button" disabled={actingId === request.id} onClick={() => act(request.id, "decline")}>Reject</button>
                 </>}
                 {request.status === "pending" && request.direction === "Sent" && <button className="text-button" type="button" disabled={actingId === request.id} onClick={() => act(request.id, "cancel")}>Cancel request</button>}
                 {request.status === "accepted" && (request.currentParticipantCompleted
                   ? <span>{request.otherParticipantCompleted ? "Both students confirmed" : "Confirmed; waiting for the other student"}</span>
                   : <button className="text-button" type="button" disabled={actingId === request.id} onClick={() => act(request.id, "complete")}>Confirm handoff</button>)}
+                {request.status === "accepted" && <button className="text-button danger-text" type="button" disabled={actingId === request.id} onClick={() => act(request.id, "cancel")}>Cancel transaction</button>}
               </div>
             </div>
+            {request.status === "completed" && !request.reviewSubmitted && (
+              <TransactionReviewForm request={request} onSubmitted={() => { void loadRequests(); }} />
+            )}
+            {request.status === "completed" && request.reviewSubmitted && <p className="fine-print">You have reviewed this handoff. Thank you for helping students exchange safely.</p>}
           </article>)}
         </div>
       ) : !error ? <EmptyState title="No requests yet." description="When you ask about an item or receive a request, it will appear here." action={<PageSearchAction />} /> : null}

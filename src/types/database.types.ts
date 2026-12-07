@@ -134,8 +134,8 @@ export type Database = {
         }
       >;
       reports: Table<
-        Timestamped & { id: string; reporter_id: string; listing_id: string | null; reported_profile_id: string | null; reason: string; details: string | null; status: "open" | "in_review" | "actioned" | "dismissed"; reviewed_by: string | null; reviewed_at: string | null },
-        { id?: string; reporter_id: string; listing_id?: string | null; reported_profile_id?: string | null; reason: string; details?: string | null; status?: "open" | "in_review" | "actioned" | "dismissed"; reviewed_by?: string | null; reviewed_at?: string | null; created_at?: string; updated_at?: string }
+        Timestamped & { id: string; reporter_id: string; listing_id: string | null; reported_profile_id: string | null; review_id: string | null; reason: string; details: string | null; status: "open" | "in_review" | "actioned" | "dismissed"; reviewed_by: string | null; reviewed_at: string | null },
+        { id?: string; reporter_id: string; listing_id?: string | null; reported_profile_id?: string | null; review_id?: string | null; reason: string; details?: string | null; status?: "open" | "in_review" | "actioned" | "dismissed"; reviewed_by?: string | null; reviewed_at?: string | null; created_at?: string; updated_at?: string }
       >;
       reuse_activity: Table<
         { id: string; profile_id: string; transaction_request_id: string; activity_type: string; created_at: string },
@@ -154,8 +154,8 @@ export type Database = {
         { id?: string; title: string; description: string; location?: string | null; starts_at: string; ends_at: string; status?: "draft" | "active" | "completed" | "cancelled"; created_by: string; created_at?: string; updated_at?: string }
       >;
       transaction_requests: Table<
-        Timestamped & { id: string; listing_id: string; requester_id: string; status: "pending" | "accepted" | "declined" | "cancelled" | "completed"; message: string | null; exchange_offer: string | null; decided_at: string | null; completed_at: string | null; requester_completed_at: string | null; owner_completed_at: string | null },
-        { id?: string; listing_id: string; requester_id: string; status?: "pending" | "accepted" | "declined" | "cancelled" | "completed"; message?: string | null; exchange_offer?: string | null; decided_at?: string | null; completed_at?: string | null; requester_completed_at?: string | null; owner_completed_at?: string | null; created_at?: string; updated_at?: string }
+        Timestamped & { id: string; listing_id: string; requester_id: string; method: "purchase" | "donation" | "borrow" | "exchange"; status: "pending" | "accepted" | "rejected" | "cancelled" | "expired" | "completed"; message: string | null; exchange_offer: string | null; expires_at: string; decided_at: string | null; completed_at: string | null; requester_completed_at: string | null; owner_completed_at: string | null },
+        { id?: string; listing_id: string; requester_id: string; method?: "purchase" | "donation" | "borrow" | "exchange"; status?: "pending" | "accepted" | "rejected" | "cancelled" | "expired" | "completed"; message?: string | null; exchange_offer?: string | null; expires_at?: string; decided_at?: string | null; completed_at?: string | null; requester_completed_at?: string | null; owner_completed_at?: string | null; created_at?: string; updated_at?: string }
       >;
       wanted_requests: Table<
         Timestamped & {
@@ -217,6 +217,8 @@ export type Database = {
       can_review_transaction: { Args: { p_request_id: string; p_reviewee_id: string }; Returns: boolean };
       cancel_transaction_request: { Args: { p_request_id: string }; Returns: string };
       complete_transaction_request: { Args: { p_request_id: string }; Returns: string };
+      expire_my_transaction_requests: { Args: Record<PropertyKey, never>; Returns: number };
+      announce_campaign: { Args: { p_title: string; p_message: string }; Returns: number };
       is_admin: { Args: Record<PropertyKey, never>; Returns: boolean };
       is_listing_owner: { Args: { p_listing_id: string }; Returns: boolean };
       is_listing_requester: { Args: { p_listing_id: string }; Returns: boolean };
@@ -224,7 +226,7 @@ export type Database = {
       is_verified_student: { Args: Record<PropertyKey, never>; Returns: boolean };
       moderate_listing: { Args: { p_action: "listing_removed" | "listing_restored"; p_listing_id: string; p_reason: string }; Returns: string };
       review_report: { Args: { p_reason: string; p_report_id: string; p_status: "in_review" | "actioned" | "dismissed" }; Returns: string };
-      respond_to_transaction_request: { Args: { p_decision: "accepted" | "declined"; p_request_id: string }; Returns: string };
+      respond_to_transaction_request: { Args: { p_decision: "accepted" | "rejected"; p_request_id: string }; Returns: string };
     };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;
