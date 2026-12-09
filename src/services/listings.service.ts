@@ -33,6 +33,7 @@ type ListingQueryRow = Pick<
   | "currency"
   | "original_price_minor"
   | "estimated_weight_kg"
+  | "campaign_id"
   | "lending_terms"
   | "lending_duration"
   | "exchange_terms"
@@ -42,7 +43,7 @@ type ListingQueryRow = Pick<
   | "created_at"
 >;
 
-const LISTING_COLUMNS = "id, owner_id, category_id, title, description, mode, condition, status, asking_price_minor, currency, original_price_minor, estimated_weight_kg, lending_terms, lending_duration, exchange_terms, meeting_location, availability_notes, additional_details, created_at";
+const LISTING_COLUMNS = "id, owner_id, category_id, title, description, mode, condition, status, asking_price_minor, currency, original_price_minor, estimated_weight_kg, campaign_id, lending_terms, lending_duration, exchange_terms, meeting_location, availability_notes, additional_details, created_at";
 const MATCH_CANDIDATE_COLUMNS = "id, owner_id, category_id, title, description, mode, condition, status, asking_price_minor, currency, additional_details, created_at";
 
 export type ListingCategory = Pick<
@@ -70,6 +71,7 @@ export type ListingInput = {
   currency: string | null;
   original_price_minor: number | null;
   estimated_weight_kg: number | null;
+  campaign_id?: string | null;
   lending_terms: string | null;
   lending_duration: string | null;
   exchange_terms: string | null;
@@ -180,6 +182,7 @@ async function hydrateListings(rows: ListingQueryRow[]): Promise<Listing[]> {
       currency: row.currency ?? undefined,
       originalPrice: row.original_price_minor === null ? undefined : row.original_price_minor / 100,
       estimatedWeightKg: row.estimated_weight_kg ?? undefined,
+      campaignId: row.campaign_id ?? undefined,
       image: images[0]?.url,
       images,
       imageAlt: images[0]?.altText,

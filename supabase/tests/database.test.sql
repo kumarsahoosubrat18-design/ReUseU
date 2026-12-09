@@ -2,7 +2,7 @@ create extension if not exists pgtap with schema extensions;
 
 begin;
 
-select extensions.plan(74);
+select extensions.plan(79);
 
 select extensions.ok(has_column('public', 'listings', 'original_price_minor'), 'listings store an optional replacement value');
 select extensions.ok(has_column('public', 'listings', 'meeting_location'), 'listings store a public handover location');
@@ -11,11 +11,13 @@ select extensions.ok(has_column('public', 'listings', 'additional_details'), 'li
 select extensions.ok(has_column('public', 'listings', 'lending_duration'), 'lending listings store duration');
 select extensions.ok(has_column('public', 'listings', 'creation_key'), 'listing creation supports idempotent retries');
 select extensions.ok(has_column('public', 'listings', 'estimated_weight_kg'), 'listings can store an optional student-estimated weight');
+select extensions.ok(has_column('public', 'listings', 'campaign_id'), 'items can be associated with an active campus campaign');
 select extensions.ok(has_column('public', 'reuse_activity', 'participant_role'), 'reuse history distinguishes both transaction participants');
 select extensions.ok(
   has_view('public', 'reuse_student_scores') and has_view('public', 'reuse_savings_history')
-    and has_view('public', 'reuse_activity_history'),
-  'score, savings, and contribution history are database views'
+    and has_view('public', 'reuse_activity_history') and has_view('public', 'reuse_semester_summary')
+    and has_view('public', 'semester_campaign_summary') and has_view('public', 'semester_campaign_leaderboard'),
+  'score, savings, semester, and campaign analytics are database views'
 );
 select extensions.ok(
   not has_table_privilege('authenticated', 'public.reuse_activity', 'insert'),
@@ -131,15 +133,29 @@ values
     now(), now()
   );
 
+insert into public.semester_campaigns (
+  id, title, description, starts_at, ends_at, status, created_by
+)
+values (
+  '00000000-0000-4000-8000-000000000041',
+  'Policy test Semester Switch',
+  'Synthetic campaign used only by database tests.',
+  now() - interval '1 day',
+  now() + interval '1 day',
+  'active',
+  '00000000-0000-4000-8000-000000000001'
+);
+
 insert into public.listings (
   id, owner_id, category_id, title, description, mode, condition, status,
-  asking_price_minor, currency, original_price_minor, estimated_weight_kg
+  asking_price_minor, currency, original_price_minor, estimated_weight_kg, campaign_id
 )
 values (
   '00000000-0000-4000-8000-000000000011',
   '00000000-0000-4000-8000-000000000001',
   (select id from public.categories where slug = 'textbooks'),
-  'Test textbook', 'Synthetic policy-test listing.', 'sale', 'good', 'active', 100, 'USD', 500, 1.250
+  'Test textbook', 'Synthetic policy-test listing.', 'sale', 'good', 'active', 100, 'USD', 500, 1.250,
+  '00000000-0000-4000-8000-000000000041'
 );
 
 insert into public.listings (
@@ -421,8 +437,8 @@ select extensions.is(
 );
 select extensions.is(
   (select score from public.reuse_student_scores where profile_id = auth.uid()),
-  10,
-  'a mutually confirmed purchase gives each participant the documented base score'
+  15,
+  'a campaign handoff earns base and campaign participation points'
 );
 select extensions.is(
   (select estimated_savings_minor from public.reuse_savings_history
@@ -437,6 +453,32 @@ select extensions.is(
      and participant_role = 'requester'),
   1::bigint,
   'a completed handoff records the requester role for the verified participant'
+);
+select extensions.is(
+  (select items_shared from public.semester_campaign_summary
+   where campaign_id = '00000000-0000-4000-8000-000000000041'),
+  1,
+  'campaign item totals count completed handoffs, not listings'
+);
+select extensions.is(
+  (select participating_students from public.semester_campaign_summary
+   where campaign_id = '00000000-0000-4000-8000-000000000041'),
+  2,
+  'campaign participation counts both verified transaction participants'
+);
+select extensions.is(
+  (select points from public.semester_campaign_leaderboard
+   where campaign_id = '00000000-0000-4000-8000-000000000041'
+     and profile_id = auth.uid()),
+  15,
+  'the campaign leaderboard uses completed campaign activity'
+);
+select extensions.is(
+  (select count(*) from public.semester_campaign_items
+   where campaign_id = '00000000-0000-4000-8000-000000000041'
+     and listing_id = '00000000-0000-4000-8000-000000000011'),
+  1::bigint,
+  'campaign item highlights include only a completed listing'
 );
 insert into public.reviews (transaction_request_id, reviewer_id, reviewee_id, rating, comment)
 values (

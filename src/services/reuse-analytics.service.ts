@@ -4,6 +4,10 @@ import type { Database } from "../types/database.types";
 type ScoreRow = Database["public"]["Views"]["reuse_student_scores"]["Row"];
 type ActivityRow = Database["public"]["Views"]["reuse_activity_history"]["Row"];
 type SavingsRow = Database["public"]["Views"]["reuse_savings_history"]["Row"];
+type CampusSummary = Database["public"]["Views"]["reuse_campus_summary"]["Row"];
+type CategorySummary = Database["public"]["Views"]["reuse_category_summary"]["Row"];
+type SemesterSummary = Database["public"]["Views"]["reuse_semester_summary"]["Row"];
+type CampusSavingsSummary = Database["public"]["Views"]["reuse_campus_savings_summary"]["Row"];
 
 export type SavingsTotal = {
   currency: string;
@@ -18,6 +22,38 @@ export type MyReuseDashboard = {
   savingsTotals: SavingsTotal[];
   leaderboard: ScoreRow[];
 };
+
+export type CampusSustainabilityDashboard = {
+  summary: CampusSummary | null;
+  categories: CategorySummary[];
+  semesters: SemesterSummary[];
+  savings: CampusSavingsSummary[];
+  leaderboard: ScoreRow[];
+};
+
+export async function getCampusSustainabilityDashboard(): Promise<CampusSustainabilityDashboard> {
+  const client = requireSupabaseClient();
+  const [summaryResult, categoryResult, semesterResult, savingsResult, leaderboardResult] = await Promise.all([
+    client.from("reuse_campus_summary").select("*").maybeSingle(),
+    client.from("reuse_category_summary").select("*").order("items_reused", { ascending: false }),
+    client.from("reuse_semester_summary").select("*").order("calendar_year", { ascending: false }),
+    client.from("reuse_campus_savings_summary").select("*").order("currency", { ascending: true }),
+    client.from("reuse_student_scores").select("*").order("campus_rank", { ascending: true }).limit(10),
+  ]);
+  if (summaryResult.error) throw summaryResult.error;
+  if (categoryResult.error) throw categoryResult.error;
+  if (semesterResult.error) throw semesterResult.error;
+  if (savingsResult.error) throw savingsResult.error;
+  if (leaderboardResult.error) throw leaderboardResult.error;
+
+  return {
+    summary: summaryResult.data,
+    categories: categoryResult.data,
+    semesters: semesterResult.data,
+    savings: savingsResult.data,
+    leaderboard: leaderboardResult.data,
+  };
+}
 
 export async function getMyReuseDashboard(): Promise<MyReuseDashboard> {
   const client = requireSupabaseClient();

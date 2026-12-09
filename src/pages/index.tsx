@@ -35,7 +35,13 @@ import { getListingMatches, type ListingMatch } from "../services/matching.servi
 import { getMyNotifications, markNotificationRead } from "../services/notifications.service";
 import { getOpenReports, submitReport } from "../services/reports.service";
 import { announceCampaign, reviewReport } from "../services/moderation.service";
-import { getMyReuseDashboard } from "../services/reuse-analytics.service";
+import {
+  getCampusSustainabilityDashboard, getMyReuseDashboard,
+} from "../services/reuse-analytics.service";
+import {
+  createSemesterCampaign, getAdminSemesterCampaigns, getSemesterCampaignDashboard,
+  getVisibleSemesterCampaigns, updateSemesterCampaign, type SemesterCampaignInput,
+} from "../services/semester-campaigns.service";
 
 function PageFrame({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <main className={`page-frame container ${className}`}>{children}</main>;
@@ -1077,6 +1083,22 @@ function ReviewAbuseReport({ reviewId }: { reviewId: string }) {
   );
 }
 
+function getSemesterCampaignInput(formData: FormData): SemesterCampaignInput {
+  const startsAt = new Date(String(formData.get("starts_at") ?? ""));
+  const endsAt = new Date(String(formData.get("ends_at") ?? ""));
+  if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime()) || endsAt <= startsAt) {
+    throw new Error("Choose valid campaign dates, with the end after the start.");
+  }
+  return {
+    title: String(formData.get("title") ?? "").trim(),
+    description: String(formData.get("description") ?? "").trim(),
+    location: String(formData.get("location") ?? "").trim() || null,
+    starts_at: startsAt.toISOString(),
+    ends_at: endsAt.toISOString(),
+    status: String(formData.get("status") ?? "draft") as SemesterCampaignInput["status"],
+  };
+}
+
 export function ProfilePage() {
   const [message, setMessage] = useState("");
   const [profile, setProfile] = useState<Awaited<ReturnType<typeof getMyProfile>> | null>(null);
@@ -1360,17 +1382,24 @@ export function NotificationsPage() {
     }
   }
 
-  function notificationCopy(eventType: string, payload: unknown): { title: string; description: string; wantedRequestId?: string } {
+  function notificationCopy(eventType: string, payload: unknown): {
+    title: string;
+    description: string;
+    wantedRequestId?: string;
+    campaignId?: string;
+  } {
     const data = payload && typeof payload === "object" && !Array.isArray(payload)
       ? payload as Record<string, unknown>
       : {};
     const wantedTitle = typeof data.wanted_title === "string" ? data.wanted_title : "a student request";
     const listingTitle = typeof data.listing_title === "string" ? data.listing_title : "a campus listing";
     const wantedRequestId = typeof data.wanted_request_id === "string" ? data.wanted_request_id : undefined;
+    const campaignId = typeof data.campaign_id === "string" ? data.campaign_id : undefined;
     if (eventType === "campaign_update") {
       return {
         title: typeof data.title === "string" ? data.title : "A campus announcement",
         description: typeof data.message === "string" ? data.message : "There is an update from your campus.",
+        campaignId,
       };
     }
     if (eventType === "wanted_request_match") {
@@ -1406,6 +1435,7 @@ export function NotificationsPage() {
             <div className="notification-links">
               {notification.listing_id && <Link to={`/listing/${notification.listing_id}`}>View listing</Link>}
               {copy.wantedRequestId && <Link to={`/want-board/${copy.wantedRequestId}`}>View wanted request</Link>}
+              {copy.campaignId && <Link to={`/semester-switch?campaign=${encodeURIComponent(copy.campaignId)}`}>View campaign</Link>}
               {notification.transaction_request_id && <Link to="/requests">View transaction</Link>}
             </div>
           </div>
@@ -1507,53 +1537,203 @@ export function ScorePage() {
 }
 
 export function SemesterSwitchPage() {
+  const [campaignParams] = useSearchParams();
+  const requestedCampaignId = campaignParams.get("campaign") ?? "";
+  const [campaigns, setCampaigns] = useState<Awaited<ReturnType<typeof getVisibleSemesterCampaigns>>>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [dashboard, setDashboard] = useState<Awaited<ReturnType<typeof getSemesterCampaignDashboard>> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [campaignLoading, setCampaignLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getVisibleSemesterCampaigns()
+      .then((rows) => {
+        if (!active) return;
+        setCampaigns(rows);
+        const now = Date.now();
+        const current = rows.find((campaign) =>
+          campaign.status === "active"
+          && new Date(campaign.starts_at).getTime() <= now
+          && new Date(campaign.ends_at).getTime() >= now,
+        );
+        setSelectedId(
+          rows.find((campaign) => campaign.id === requestedCampaignId)?.id
+          ?? current?.id
+          ?? rows[0]?.id
+          ?? "",
+        );
+      })
+      .catch((cause: unknown) => { if (active) setError(getErrorMessage(cause)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [requestedCampaignId]);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setDashboard(null);
+      return;
+    }
+    let active = true;
+    setCampaignLoading(true);
+    getSemesterCampaignDashboard(selectedId)
+      .then((result) => { if (active) setDashboard(result); })
+      .catch((cause: unknown) => { if (active) setError(getErrorMessage(cause)); })
+      .finally(() => { if (active) setCampaignLoading(false); });
+    return () => { active = false; };
+  }, [selectedId]);
+
+  const now = Date.now();
+  const campaignIsOpen = dashboard?.campaign.status === "active"
+    && new Date(dashboard.campaign.starts_at).getTime() <= now
+    && new Date(dashboard.campaign.ends_at).getTime() >= now;
+  const stats = dashboard?.summary;
+
   return (
     <PageFrame className="semester-page">
+      {error && <StatusNotice tone="warning">{error}</StatusNotice>}
       <section className="semester-hero">
         <div className="semester-copy">
+          <p className="profile-kicker"><Sprout size={15} /> Campus reuse campaign</p>
           <h1>Leave less behind. Pass more forward.</h1>
-          <p className="lead">Semester Switch helps students hand useful things on when the term turns.</p>
-          <div className="hero-actions"><ButtonLink to="/listings/new">List something useful</ButtonLink><ButtonLink to="/want-board" variant="secondary">Find what you need</ButtonLink></div>
-          <p className="campaign-date"><MapPin size={15} /> Dates and campus handoff points are set by each university.</p>
+          <p className="lead">Share unused books, equipment, stationery, and hostel resources so another student can use them next semester.</p>
+          {dashboard && <p className="campaign-date"><MapPin size={15} /> {dashboard.campaign.location || "Campus handoff details to be confirmed"} · {new Date(dashboard.campaign.starts_at).toLocaleDateString()} – {new Date(dashboard.campaign.ends_at).toLocaleDateString()}</p>}
+          {dashboard && campaignIsOpen && <div className="hero-actions"><ButtonLink to={`/listings/new?campaign=${encodeURIComponent(dashboard.campaign.id)}`}>List an item for this campaign</ButtonLink><ButtonLink to="/want-board" variant="secondary">Find something you need</ButtonLink></div>}
+          {dashboard && !campaignIsOpen && <StatusNotice>{dashboard.campaign.status === "completed" ? "This campaign has ended. Its confirmed reuse contributions remain available below." : "This campaign is scheduled. Listing participation opens on the campaign start date."}</StatusNotice>}
+          {!dashboard && !loading && <ButtonLink to="/impact" variant="secondary">View campus sustainability data</ButtonLink>}
         </div>
         <div className="semester-object"><img src={`${import.meta.env.BASE_URL}images/old-books-01-1920.jpg`} width="2400" height="2466" alt="A stack of books that could be passed on to another student" /></div>
       </section>
-      <section className="semester-plan">
-        <SectionHeading title="A simple pass-on." />
-        <NumberedList items={[
-          "Mark an item available, with its condition and terms.",
-          "Respond to a request and agree on the handoff.",
-          "Close the listing when the item has found its next student.",
-        ]} />
-      </section>
+      {loading ? <p className="async-state" role="status">Loading campaign details…</p> : campaigns.length > 1 && (
+        <div className="match-selector"><label htmlFor="semester-campaign">Choose a campaign</label>
+          <select id="semester-campaign" value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
+            {campaigns.map((campaign) => <option key={campaign.id} value={campaign.id}>{campaign.title} · {campaign.status}</option>)}
+          </select>
+        </div>
+      )}
+      {!loading && campaigns.length === 0 && !error && <EmptyState title="No Semester Switch campaign is scheduled." description="Campaign dates and details will appear here once an administrator configures a campaign." />}
+      {dashboard && <>
+        <section className="campaign-stat-grid" aria-label="Campaign participation">
+          <article><strong>{stats?.items_shared ?? 0}</strong><span>items reused</span></article>
+          <article><strong>{stats?.participating_students ?? 0}</strong><span>students participating</span></article>
+          <article><strong>{stats?.donations ?? 0}</strong><span>donations completed</span></article>
+          <article><strong>{stats?.borrowing_transactions ?? 0}</strong><span>borrow/lend handoffs</span></article>
+        </section>
+        {error && <StatusNotice tone="warning">{error}</StatusNotice>}
+        {campaignLoading ? <p className="async-state" role="status">Loading confirmed campaign activity…</p> : <>
+          <section className="campaign-content-section">
+            <SectionHeading title="Items shared during this campaign" />
+            {dashboard.items.length ? <div className="campaign-items">{dashboard.items.map((item) => (
+              <article key={item.listing_id}>
+                <span>{item.category_name} · {item.mode}</span>
+                <h3>{item.title}</h3>
+                <p>Handoff confirmed {new Date(item.completed_at).toLocaleDateString()}</p>
+                {item.estimated_weight_kg !== null && <small>Estimated weight: {item.estimated_weight_kg} kg · user provided</small>}
+              </article>
+            ))}</div> : <EmptyState title="No completed campaign handoffs yet." description="Only items with a mutually confirmed transaction during the campaign are counted here." />}
+          </section>
+          <section className="campaign-content-section">
+            <SectionHeading title="Student contributions" />
+            {dashboard.leaderboard.length ? <ol className="reuse-leaderboard">{dashboard.leaderboard.map((student) => (
+              <li key={student.profile_id}>
+                <span>#{student.campaign_rank}</span><strong>{student.full_name}</strong><span>{student.items_shared} items · {student.points} points</span>
+              </li>
+            ))}</ol> : <EmptyState title="The campaign leaderboard is waiting." description="Contributions appear after completed handoffs; publishing a listing does not count." />}
+          </section>
+        </>}
+      </>}
       <section className="semester-checklist">
-        <h2>Before you hand it over.</h2>
-        <ul><li>Remove personal notes, files, and account details.</li><li>Agree on a safe public meeting place.</li><li>For a loan, set a return date together.</li></ul>
-        <p>Campaign dates, locations, and collection rules are not configured in this preview.</p>
+        <h2>A safe, useful pass-on.</h2>
+        <ul><li>List the condition and included parts accurately.</li><li>Arrange the handoff at a public campus location.</li><li>For a loan, agree on return timing together.</li></ul>
+        <p>Campaign totals count completed database transactions only, not listings or pending requests.</p>
       </section>
     </PageFrame>
   );
 }
 
 export function ImpactPage() {
+  const [dashboard, setDashboard] = useState<Awaited<ReturnType<typeof getCampusSustainabilityDashboard>> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getCampusSustainabilityDashboard()
+      .then((result) => { if (active) setDashboard(result); })
+      .catch((cause: unknown) => { if (active) setError(getErrorMessage(cause)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  function formatSavings(amountMinor: number, currency: string): string {
+    try {
+      return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(amountMinor / 100);
+    } catch {
+      return `${(amountMinor / 100).toFixed(2)} ${currency}`;
+    }
+  }
+
+  const summary = dashboard?.summary;
+  const maxCategoryCount = Math.max(0, ...dashboard?.categories.map((category) => category.items_reused) ?? []);
+
   return (
     <PageFrame>
-      <PageIntro title="Measure what really moved." description="Sustainability reporting should follow verified exchanges, not estimates dressed as facts." />
-      <div className="impact-ledger">
-        <div className="impact-empty">
-          <Sprout size={31} strokeWidth={1.4} aria-hidden="true" />
-          <h2>No verified impact data yet.</h2>
-          <p>Completed exchanges, an approved calculation method, and campus data are required before ReUseU can report impact.</p>
-          <span>Data source not connected</span>
+      <PageIntro title="Campus sustainability, counted honestly." description="Every total comes from completed student transactions. Estimates are labeled, and no carbon impact is inferred." action={<ButtonLink to="/semester-switch" variant="secondary">Open Semester Switch</ButtonLink>} />
+      {error && <StatusNotice tone="warning">{error}</StatusNotice>}
+      {loading ? <p className="async-state" role="status">Loading campus activity…</p> : <>
+        <section className="impact-metric-grid" aria-label="Verified reuse metrics">
+          <article><strong>{summary?.successful_transactions ?? 0}</strong><span>completed transactions</span></article>
+          <article><strong>{summary?.items_reused ?? 0}</strong><span>items reused</span></article>
+          <article><strong>{summary?.donations ?? 0}</strong><span>donations</span></article>
+          <article><strong>{summary?.borrowing_transactions ?? 0}</strong><span>borrow/lend handoffs</span></article>
+          <article><strong>{summary?.exchanges ?? 0}</strong><span>exchanges</span></article>
+          <article><strong>{summary?.participating_students ?? 0}</strong><span>participating students</span></article>
+        </section>
+        <div className="impact-ledger">
+          <section className="impact-panel">
+            <SectionHeading title="Estimated student savings" />
+            {dashboard?.savings.length ? dashboard.savings.map((saving) => (
+              <div className="savings-total" key={saving.currency}>
+                <strong>{formatSavings(saving.estimated_savings_minor, saving.currency)}</strong>
+                <span>{saving.transactions_with_estimates} completed transactions · {saving.currency} · estimate</span>
+              </div>
+            )) : <EmptyState title="No savings estimates available." description="Amounts are shown only when completed listings include a student-provided replacement value and currency." />}
+            <p>Sale estimates use replacement value minus asking price; donation and borrowing use the stated replacement value. Different currencies are not combined.</p>
+          </section>
+          <section className="impact-panel">
+            <SectionHeading title="Popular reuse categories" />
+            {dashboard?.categories.length ? <ol className="category-activity">{dashboard.categories.map((category) => (
+              <li key={category.category_id}>
+                <div><strong>{category.category_name}</strong><span>{category.items_reused} reused</span></div>
+                <span className="category-activity-bar"><span style={{ width: `${maxCategoryCount ? Math.max(2, category.items_reused / maxCategoryCount * 100) : 0}%` }} /></span>
+              </li>
+            ))}</ol> : <EmptyState title="No category activity yet." description="Categories are ranked when items have completed handoffs." />}
+          </section>
         </div>
-        <div className="impact-method">
-          <h2>What needs to be true.</h2>
-          <div className="method-row"><span>01</span><p>A completed exchange is confirmed by its participants.</p></div>
-          <div className="method-row"><span>02</span><p>A university approves the method behind any environmental estimate.</p></div>
-          <div className="method-row"><span>03</span><p>Reports use aggregated data and explain their limits.</p></div>
-        </div>
-      </div>
-      <div className="impact-note"><Leaf size={19} /><p>Until those conditions are met, the dashboard shows no carbon, waste, or savings totals.</p></div>
+        <section className="impact-section">
+          <SectionHeading title="Semester-wise activity" />
+          {dashboard?.semesters.length ? <div className="semester-activity-grid">{dashboard.semesters.map((semester) => (
+            <article key={`${semester.calendar_year}-${semester.semester}`}>
+              <h3>{semester.semester} {semester.calendar_year}</h3>
+              <p>{semester.completed_transactions} handoffs · {semester.participating_students} students</p>
+              <span>{semester.donations} donations · {semester.borrowing_transactions} borrow/lend · {semester.exchanges} exchanges</span>
+            </article>
+          ))}</div> : <EmptyState title="No semester activity yet." description="Semester totals appear after real handoffs are completed." />}
+        </section>
+        <section className="impact-section">
+          <SectionHeading title="Participation leaderboard" />
+          {dashboard?.leaderboard.length ? <ol className="reuse-leaderboard">{dashboard.leaderboard.map((student) => (
+            <li key={student.profile_id}>
+              <span>#{student.campus_rank}</span><strong>{student.full_name}</strong><span>{student.successful_transactions} completed · {student.score} points</span>
+            </li>
+          ))}</ol> : <EmptyState title="No campus participation yet." description="The leaderboard is based on the verified ReUse Score formula." />}
+        </section>
+        <section className="impact-note">
+          <Sprout size={19} />
+          <p>{summary?.estimated_weight_kg ? `${summary.estimated_weight_kg} kg is the total of optional student-entered item weights, not a measured environmental saving.` : "No item weights have been provided. Weight and carbon savings are not inferred from category or transaction type."}</p>
+        </section>
+      </>}
     </PageFrame>
   );
 }
@@ -1561,12 +1741,16 @@ export function ImpactPage() {
 export function AdminPage() {
   const [tab, setTab] = useState("Reports");
   const [reports, setReports] = useState<Awaited<ReturnType<typeof getOpenReports>>>([]);
+  const [campaigns, setCampaigns] = useState<Awaited<ReturnType<typeof getAdminSemesterCampaigns>>>([]);
   const [loading, setLoading] = useState(true);
+  const [campaignLoading, setCampaignLoading] = useState(true);
   const [actingId, setActingId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [announcementCount, setAnnouncementCount] = useState<number | null>(null);
-  const tabs = ["Reports", "Campaign announcements"];
+  const [campaignActing, setCampaignActing] = useState(false);
+  const [campaignActingId, setCampaignActingId] = useState("");
+  const tabs = ["Reports", "Campaign announcements", "Semester Switch"];
 
   async function loadReports() {
     setReports(await getOpenReports());
@@ -1577,6 +1761,18 @@ export function AdminPage() {
     loadReports()
       .catch((cause: unknown) => { if (active) setError(getErrorMessage(cause)); })
       .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  async function loadCampaigns() {
+    setCampaigns(await getAdminSemesterCampaigns());
+  }
+
+  useEffect(() => {
+    let active = true;
+    loadCampaigns()
+      .catch((cause: unknown) => { if (active) setError(getErrorMessage(cause)); })
+      .finally(() => { if (active) setCampaignLoading(false); });
     return () => { active = false; };
   }, []);
 
@@ -1621,6 +1817,45 @@ export function AdminPage() {
     }
   }
 
+  async function handleCampaignCreate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    setError("");
+    setNotice("");
+    setCampaignActing(true);
+    try {
+      await createSemesterCampaign(getSemesterCampaignInput(new FormData(form)));
+      form.reset();
+      await loadCampaigns();
+      setNotice("Semester Switch campaign created.");
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    } finally {
+      setCampaignActing(false);
+    }
+  }
+
+  async function handleCampaignUpdate(event: FormEvent<HTMLFormElement>, campaignId: string) {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+    setCampaignActingId(campaignId);
+    try {
+      await updateSemesterCampaign(campaignId, getSemesterCampaignInput(new FormData(event.currentTarget)));
+      await loadCampaigns();
+      setNotice("Campaign configuration saved.");
+    } catch (cause) {
+      setError(getErrorMessage(cause));
+    } finally {
+      setCampaignActingId("");
+    }
+  }
+
+  function toDateTimeLocal(value: string): string {
+    const date = new Date(value);
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  }
+
   return (
     <PageFrame className="admin-page">
       <PageIntro title="Keep the exchange in good shape." description="A moderator workspace for reports, listings, and member support." />
@@ -1655,7 +1890,7 @@ export function AdminPage() {
               </form>
             </article>)}</div>
           ) : !error ? <EmptyState title="No open reports." description="New listing and student reports will appear here for administrator review." /> : null}
-        </> : <>
+        </> : tab === "Campaign announcements" ? <>
           <div className="admin-queue-head"><div><h2>Campaign announcement</h2><p>Send a persistent in-app notice to verified students.</p></div></div>
           <form className="editorial-form" onSubmit={(event) => void handleAnnouncement(event)}>
             <Field label="Announcement title" id="campaign-title"><input id="campaign-title" name="title" maxLength={120} required /></Field>
@@ -1663,6 +1898,34 @@ export function AdminPage() {
             <button className="button button-primary" type="submit">Send announcement</button>
           </form>
           {announcementCount !== null && <p className="fine-print">{announcementCount} notification records created.</p>}
+        </> : <>
+          <div className="admin-queue-head"><div><h2>Semester Switch campaigns</h2><p>Configure dates, handoff locations, and campaign visibility.</p></div></div>
+          <form className="editorial-form admin-campaign-form" onSubmit={(event) => void handleCampaignCreate(event)}>
+            <h3>Create a campaign</h3>
+            <Field label="Campaign title" id="new-campaign-title"><input id="new-campaign-title" name="title" maxLength={120} required /></Field>
+            <Field label="Description" id="new-campaign-description"><textarea id="new-campaign-description" name="description" rows={3} maxLength={3000} required /></Field>
+            <Field label="Campus location (optional)" id="new-campaign-location"><input id="new-campaign-location" name="location" maxLength={240} /></Field>
+            <div className="field-pair">
+              <Field label="Starts" id="new-campaign-start"><input id="new-campaign-start" name="starts_at" type="datetime-local" required /></Field>
+              <Field label="Ends" id="new-campaign-end"><input id="new-campaign-end" name="ends_at" type="datetime-local" required /></Field>
+            </div>
+            <Field label="Visibility" id="new-campaign-status"><select id="new-campaign-status" name="status" defaultValue="draft"><option value="draft">Draft</option><option value="active">Published</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select></Field>
+            <button className="button button-primary" type="submit" disabled={campaignActing}>{campaignActing ? "Creating…" : "Create campaign"}</button>
+          </form>
+          {campaignLoading ? <p className="async-state" role="status">Loading campaign settings…</p> : campaigns.length ? (
+            <div className="admin-campaign-list">{campaigns.map((campaign) => <form className="editorial-form admin-campaign-form" key={campaign.id} onSubmit={(event) => void handleCampaignUpdate(event, campaign.id)}>
+              <h3>{campaign.title}</h3>
+              <Field label="Campaign title" id={`campaign-title-${campaign.id}`}><input id={`campaign-title-${campaign.id}`} name="title" defaultValue={campaign.title} maxLength={120} required /></Field>
+              <Field label="Description" id={`campaign-description-${campaign.id}`}><textarea id={`campaign-description-${campaign.id}`} name="description" rows={3} defaultValue={campaign.description} maxLength={3000} required /></Field>
+              <Field label="Campus location (optional)" id={`campaign-location-${campaign.id}`}><input id={`campaign-location-${campaign.id}`} name="location" defaultValue={campaign.location ?? ""} maxLength={240} /></Field>
+              <div className="field-pair">
+                <Field label="Starts" id={`campaign-start-${campaign.id}`}><input id={`campaign-start-${campaign.id}`} name="starts_at" type="datetime-local" defaultValue={toDateTimeLocal(campaign.starts_at)} required /></Field>
+                <Field label="Ends" id={`campaign-end-${campaign.id}`}><input id={`campaign-end-${campaign.id}`} name="ends_at" type="datetime-local" defaultValue={toDateTimeLocal(campaign.ends_at)} required /></Field>
+              </div>
+              <Field label="Status" id={`campaign-status-${campaign.id}`}><select id={`campaign-status-${campaign.id}`} name="status" defaultValue={campaign.status}><option value="draft">Draft</option><option value="active">Published</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option></select></Field>
+              <button className="button button-secondary" type="submit" disabled={campaignActingId === campaign.id}>{campaignActingId === campaign.id ? "Saving…" : "Save campaign"}</button>
+            </form>)}</div>
+          ) : !error ? <EmptyState title="No campaigns configured." description="Create a Semester Switch campaign above to publish dates, details, and a listing call to action." /> : null}
         </>}
       </section>
       <section className="admin-guard"><ShieldCheck size={20} /><p>Report access, moderation actions, and announcements are enforced by administrator-only database functions.</p></section>

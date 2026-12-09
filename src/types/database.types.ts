@@ -43,6 +43,7 @@ export type Database = {
           currency: string | null;
           original_price_minor: number | null;
           estimated_weight_kg: number | null;
+          campaign_id: string | null;
           meeting_location: string | null;
           availability_notes: string | null;
           additional_details: string | null;
@@ -67,6 +68,7 @@ export type Database = {
           currency?: string | null;
           original_price_minor?: number | null;
           estimated_weight_kg?: number | null;
+          campaign_id?: string | null;
           meeting_location?: string | null;
           availability_notes?: string | null;
           additional_details?: string | null;
@@ -260,6 +262,7 @@ export type Database = {
           lending_transactions: number;
           exchanges: number;
           campus_rank: number;
+          campaign_points: number;
         };
         Relationships: [];
       };
@@ -281,6 +284,56 @@ export type Database = {
       };
       reuse_savings_summary: {
         Row: { currency: string | null; estimated_savings_minor: number; transactions_with_estimates: number };
+        Relationships: [];
+      };
+      reuse_semester_summary: {
+        Row: {
+          semester: "Spring/Summer" | "Fall/Winter";
+          calendar_year: number;
+          completed_transactions: number;
+          participating_students: number;
+          donations: number;
+          borrowing_transactions: number;
+          exchanges: number;
+        };
+        Relationships: [];
+      };
+      semester_campaign_summary: {
+        Row: {
+          campaign_id: string;
+          items_shared: number;
+          participating_students: number;
+          donations: number;
+          borrowing_transactions: number;
+          exchanges: number;
+        };
+        Relationships: [];
+      };
+      semester_campaign_items: {
+        Row: {
+          campaign_id: string;
+          listing_id: string;
+          title: string;
+          category_name: string;
+          mode: "sale" | "donation" | "lending" | "exchange";
+          estimated_weight_kg: number | null;
+          completed_at: string;
+        };
+        Relationships: [];
+      };
+      semester_campaign_leaderboard: {
+        Row: {
+          campaign_id: string;
+          profile_id: string;
+          full_name: string;
+          items_shared: number;
+          points: number;
+          campaign_rank: number;
+        };
+        Relationships: [];
+      };
+      reuse_campus_savings_summary: {
+        Row: { currency: string; estimated_savings_minor: number; transactions_with_estimates: number };
         Relationships: [];
       };
     };

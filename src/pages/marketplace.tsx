@@ -606,6 +606,8 @@ export function ListingDetailPage() {
 export function ListingFormPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const campaignId = searchParams.get("campaign");
   const isEdit = Boolean(id);
   const creationKey = useRef(crypto.randomUUID());
   const [categories, setCategories] = useState<ListingCategory[]>([]);
@@ -734,6 +736,7 @@ export function ListingFormPage() {
         meeting_location: String(formData.get("meeting-location") ?? "").trim(),
         availability_notes: String(formData.get("availability") ?? "").trim() || null,
         additional_details: String(formData.get("additional-details") ?? "").trim() || null,
+        campaign_id: isEdit ? undefined : campaignId,
       };
 
       if (isEdit && original) {

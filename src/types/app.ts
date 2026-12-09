@@ -11,6 +11,7 @@ export type Listing = {
   currency?: string;
   originalPrice?: number;
   estimatedWeightKg?: number;
+  campaignId?: string;
   image?: string;
   images?: Array<{ id: string; url: string; altText: string; storagePath?: string }>;
   imageWidth?: number;

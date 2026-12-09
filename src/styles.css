@@ -2272,10 +2272,164 @@ textarea:focus-visible {
   font: 500 var(--text-sm)/1.4 var(--font-display);
 }
 
+.campaign-stat-grid,
+.impact-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  margin-block-end: var(--section-gap-s);
+  background: var(--color-rule);
+  border-block: 1px solid var(--color-rule);
+}
+
+.campaign-stat-grid article,
+.impact-metric-grid article {
+  min-height: 120px;
+  display: grid;
+  align-content: center;
+  gap: var(--space-xs);
+  padding: var(--space-lg);
+  background: var(--color-paper-2);
+}
+
+.campaign-stat-grid strong,
+.impact-metric-grid strong {
+  color: var(--color-accent);
+  font: 700 clamp(1.7rem, 3vw, 2.7rem)/1 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.campaign-stat-grid span,
+.impact-metric-grid span {
+  color: var(--color-ink-2);
+  font: 500 var(--text-sm)/1.35 var(--font-display);
+}
+
+.campaign-content-section,
+.impact-section {
+  margin-block-end: var(--section-gap-s);
+}
+
+.campaign-items {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-md);
+}
+
+.campaign-items article,
+.semester-activity-grid article {
+  display: grid;
+  align-content: start;
+  gap: var(--space-sm);
+  padding: var(--space-lg);
+  background: var(--color-paper-2);
+  border-top: 2px solid var(--color-ink);
+}
+
+.campaign-items article > span,
+.campaign-items article > p,
+.campaign-items article > small {
+  color: var(--color-muted);
+  font: 500 var(--text-xs)/1.4 var(--font-display);
+}
+
+.campaign-items h3 {
+  font-size: var(--text-title);
+}
+
+.impact-metric-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.impact-panel {
+  display: grid;
+  align-content: start;
+  gap: var(--space-md);
+  min-width: 0;
+  padding-block-start: var(--space-lg);
+  border-top: var(--rule-heavy) solid var(--color-ink);
+}
+
+.impact-panel > p {
+  color: var(--color-muted);
+  font: 500 var(--text-sm)/1.45 var(--font-display);
+}
+
+.category-activity {
+  display: grid;
+  gap: var(--space-md);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.category-activity li {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.category-activity li > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-md);
+  font: 500 var(--text-sm)/1.4 var(--font-display);
+}
+
+.category-activity li > div > span {
+  color: var(--color-muted);
+}
+
+.category-activity-bar {
+  height: 7px;
+  overflow: hidden;
+  background: var(--color-paper-3);
+}
+
+.category-activity-bar > span {
+  height: 100%;
+  display: block;
+  background: var(--color-accent);
+}
+
+.semester-activity-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-md);
+}
+
+.semester-activity-grid h3 {
+  font: 700 var(--text-lg)/1.2 var(--font-display);
+}
+
+.semester-activity-grid p,
+.semester-activity-grid span {
+  color: var(--color-muted);
+  font: 500 var(--text-xs)/1.4 var(--font-display);
+}
+
+.admin-campaign-form {
+  max-width: 720px;
+  margin-block: var(--space-xl);
+  padding: var(--space-lg);
+  background: var(--color-paper-2);
+  border-top: var(--rule-heavy) solid var(--color-ink);
+}
+
+.admin-campaign-form h3 {
+  font: 700 var(--text-title)/1.2 var(--font-display);
+}
+
+.admin-campaign-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-lg);
+}
+
 .impact-ledger {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(280px, 0.8fr);
   gap: var(--space-2xl);
+  margin-block-end: var(--section-gap-s);
   align-items: start;
 }
 
@@ -3585,5 +3739,40 @@ textarea:focus-visible {
   .matched-listing,
   .wanted-match-card {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 48rem) {
+  .campaign-stat-grid,
+  .impact-metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .campaign-items,
+  .semester-activity-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .admin-campaign-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 40rem) {
+  .campaign-stat-grid,
+  .impact-metric-grid,
+  .campaign-items,
+  .semester-activity-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .campaign-stat-grid article,
+  .impact-metric-grid article {
+    min-height: 100px;
+    padding: var(--space-md);
+  }
+
+  .impact-panel {
+    padding-block-start: var(--space-md);
   }
 }
