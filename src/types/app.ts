@@ -10,6 +10,7 @@ export type Listing = {
   price?: number;
   currency?: string;
   originalPrice?: number;
+  estimatedWeightKg?: number;
   image?: string;
   images?: Array<{ id: string; url: string; altText: string; storagePath?: string }>;
   imageWidth?: number;

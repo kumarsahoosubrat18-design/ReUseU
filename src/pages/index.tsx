@@ -35,6 +35,7 @@ import { getListingMatches, type ListingMatch } from "../services/matching.servi
 import { getMyNotifications, markNotificationRead } from "../services/notifications.service";
 import { getOpenReports, submitReport } from "../services/reports.service";
 import { announceCampaign, reviewReport } from "../services/moderation.service";
+import { getMyReuseDashboard } from "../services/reuse-analytics.service";
 
 function PageFrame({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <main className={`page-frame container ${className}`}>{children}</main>;
@@ -1416,25 +1417,90 @@ export function NotificationsPage() {
 }
 
 export function ScorePage() {
+  const [dashboard, setDashboard] = useState<Awaited<ReturnType<typeof getMyReuseDashboard>> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getMyReuseDashboard()
+      .then((result) => { if (active) setDashboard(result); })
+      .catch((cause: unknown) => { if (active) setError(getErrorMessage(cause)); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  function formatSavings(amountMinor: number, currency: string): string {
+    try {
+      return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(amountMinor / 100);
+    } catch {
+      return `${(amountMinor / 100).toFixed(2)} ${currency}`;
+    }
+  }
+
+  const activityLabels: Record<string, string> = {
+    sale_completed: "Purchase completed",
+    donation_completed: "Donation completed",
+    lending_handoff_completed: "Borrow or lend completed",
+    exchange_completed: "Exchange completed",
+  };
+
   return (
     <PageFrame>
-      <PageIntro title="A little credit for passing things on." description="ReUse Score is a proposed way to recognize helpful campus activity." />
-      <div className="score-feature">
-        <div className="score-mark"><Leaf size={31} strokeWidth={1.3} aria-hidden="true" /></div>
-        <div><p className="score-status">Not calculated</p><h2>Your score starts with a fair rulebook.</h2><p>Scoring and leaderboard rules need campus approval before anyone is ranked.</p></div>
-      </div>
-      <section className="score-rules">
-        <SectionHeading title="What the score could recognize." />
-        <div className="score-rule-list">
-          <div><span>01</span><h3>Completed exchanges</h3><p>Only confirmed handoffs, not listing volume.</p></div>
-          <div><span>02</span><h3>Useful contributions</h3><p>Donation, lending, and exchange may count differently.</p></div>
-          <div><span>03</span><h3>Fair participation</h3><p>Rules should avoid rewarding high-value sales alone.</p></div>
+      <PageIntro title="Your reuse, counted fairly." description="ReUse Score rewards confirmed handoffs, never the number of listings created." />
+      {error && <StatusNotice tone="warning">{error}</StatusNotice>}
+      {loading ? <p className="async-state" role="status">Calculating verified activity…</p> : <>
+        <div className="score-feature">
+          <div className="score-mark"><Leaf size={31} strokeWidth={1.3} aria-hidden="true" /></div>
+          <div>
+            <p className="score-status">{dashboard?.score ? `Campus rank #${dashboard.score.campus_rank}` : "Verified completed activity only"}</p>
+            <h2>{dashboard?.score?.score ?? 0} ReUse points</h2>
+            <p>{dashboard?.score?.items_reused ?? 0} items reused across {dashboard?.score?.successful_transactions ?? 0} mutually confirmed transactions.</p>
+          </div>
         </div>
-        <StatusNotice>These are design principles, not an active scoring formula.</StatusNotice>
+        <div className="dashboard-links score-metrics">
+          <div className="dashboard-link-row"><div><h3>Donations given</h3><p>Completed donation handoffs</p></div><strong>{dashboard?.score?.donations ?? 0}</strong></div>
+          <div className="dashboard-link-row"><div><h3>Borrowing</h3><p>Completed lending handoffs as borrower</p></div><strong>{dashboard?.score?.borrowing_transactions ?? 0}</strong></div>
+          <div className="dashboard-link-row"><div><h3>Lending</h3><p>Completed lending handoffs as lender</p></div><strong>{dashboard?.score?.lending_transactions ?? 0}</strong></div>
+          <div className="dashboard-link-row"><div><h3>Exchanges</h3><p>Completed exchange handoffs</p></div><strong>{dashboard?.score?.exchanges ?? 0}</strong></div>
+        </div>
+        <section className="score-rules">
+          <SectionHeading title="Estimated money saved" />
+          {dashboard?.savingsTotals.length ? <div className="savings-totals">{dashboard.savingsTotals.map((total) => (
+            <article className="savings-total" key={total.currency}>
+              <strong>{formatSavings(total.amountMinor, total.currency)}</strong>
+              <span>{total.transactionCount} transactions with estimates · {total.currency}</span>
+            </article>
+          ))}</div> : <EmptyState title="No savings estimate yet." description="Savings appear only when a completed transaction has a currency and a student-provided replacement value." />}
+          <p>Sale estimates use replacement value minus the asking price. Donation and borrowing estimates use the listing owner’s stated replacement value. Values are estimates, not confirmed cash savings; currencies are kept separate.</p>
+        </section>
+      </>}
+      <section className="score-rules">
+        <SectionHeading title="How points are calculated." />
+        <div className="score-rule-list">
+          <div><span>+10</span><h3>Every completed transaction</h3><p>Both participants must confirm the handoff.</p></div>
+          <div><span>+5</span><h3>Donation</h3><p>Extra points go to the student donating the item.</p></div>
+          <div><span>+5</span><h3>Exchange</h3><p>Both participants receive the exchange bonus.</p></div>
+          <div><span>+3</span><h3>Lending or borrowing</h3><p>Both lender and borrower receive the handoff bonus.</p></div>
+        </div>
+        <StatusNotice>Each completed listing can award points once per participant. Pending, rejected, cancelled, expired, and merely published listings earn no points. Campaign participation is shown separately from this activity formula.</StatusNotice>
+      </section>
+      <section className="score-rules">
+        <SectionHeading title="Your contribution history" />
+        {dashboard?.history.length ? <ol className="contribution-history">{dashboard.history.map((entry) => (
+          <li key={entry.id}>
+            <div><strong>{activityLabels[entry.activity_type] ?? "Reuse completed"}</strong><span>{entry.listing_title} · {entry.category_name}</span></div>
+            <div><strong>+{entry.points} points</strong><span>{entry.participant_role === "owner" ? "Shared by you" : "Received by you"} · {new Date(entry.created_at).toLocaleDateString()}</span></div>
+          </li>
+        ))}</ol> : !loading && <EmptyState title="Nothing to score yet." description="Your history will include real transactions after both students confirm a handoff." />}
       </section>
       <section className="leaderboard-preview">
-        <div><h2>Campus leaderboard</h2><p>Ranking is paused until scoring, consent, and privacy rules are approved.</p></div>
-        <EmptyState title="No leaderboard data." description="No student scores are collected in this preview." />
+        <div><h2>Campus ranking</h2><p>Ranks are based on verified completed activity using the published formula above.</p></div>
+        {dashboard?.leaderboard.length ? <ol className="reuse-leaderboard">{dashboard.leaderboard.map((student) => (
+          <li key={student.profile_id} className={student.profile_id === dashboard.score?.profile_id ? "is-current-student" : ""}>
+            <span>#{student.campus_rank}</span><strong>{student.full_name}{student.profile_id === dashboard.score?.profile_id ? " (you)" : ""}</strong><span>{student.score} points</span>
+          </li>
+        ))}</ol> : !loading && <EmptyState title="No campus activity yet." description="The ranking starts when a completed reuse transaction is recorded." />}
       </section>
     </PageFrame>
   );

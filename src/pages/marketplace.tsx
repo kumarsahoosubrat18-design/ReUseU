@@ -545,6 +545,7 @@ export function ListingDetailPage() {
             {listing.meetingLocation && <div><dt>Handover</dt><dd><MapPin size={15} /> {listing.meetingLocation}</dd></div>}
             {listing.lendingDuration && <div><dt>Loan duration</dt><dd>{listing.lendingDuration}</dd></div>}
             {listing.exchangeTerms && <div><dt>Looking to exchange for</dt><dd>{listing.exchangeTerms}</dd></div>}
+            {listing.estimatedWeightKg !== undefined && <div><dt>Estimated item weight</dt><dd>{listing.estimatedWeightKg} kg · user provided</dd></div>}
           </dl>
           {isOwner ? <div className="request-box"><p>This is your listing.</p><ButtonLink to={`/listings/${listing.id}/edit`} variant="secondary">Edit listing</ButtonLink></div> : listing.status === "reserved" ? (
             <StatusNotice>This listing is reserved while its request is being completed.</StatusNotice>
@@ -704,6 +705,11 @@ export function ListingFormPage() {
       };
       const askingPrice = mode === "Sale" ? amountToMinor("asking-price") : null;
       const originalPrice = amountToMinor("original-price");
+      const enteredWeight = String(formData.get("estimated-weight") ?? "").trim();
+      const estimatedWeight = enteredWeight ? Number(enteredWeight) : null;
+      if (estimatedWeight !== null && (!Number.isFinite(estimatedWeight) || estimatedWeight < 0.001 || estimatedWeight > 1000)) {
+        throw new Error("Estimated weight must be between 0.001 and 1000 kg.");
+      }
       if (mode === "Sale" && askingPrice === null) throw new Error("Enter an asking price for an item offered for sale.");
       const enteredCurrency = String(formData.get("currency") ?? "").trim().toUpperCase();
       const currency = askingPrice !== null || originalPrice !== null ? enteredCurrency : null;
@@ -721,6 +727,7 @@ export function ListingFormPage() {
         asking_price_minor: askingPrice,
         currency,
         original_price_minor: originalPrice,
+        estimated_weight_kg: estimatedWeight,
         lending_terms: null,
         lending_duration: mode === "Lend" ? String(formData.get("lending-duration") ?? "").trim() || null : null,
         exchange_terms: mode === "Exchange" ? String(formData.get("exchange-terms") ?? "").trim() || null : null,
@@ -817,8 +824,11 @@ export function ListingFormPage() {
             {mode === "Exchange" && <Field label="What would you like in return?" id="listing-exchange-terms" required>
               <textarea id="listing-exchange-terms" name="exchange-terms" rows={3} maxLength={1200} defaultValue={original?.exchangeTerms} required />
             </Field>}
-            <Field label="Estimated replacement value" id="listing-original-price" hint="Optional; shown as context, not a payment amount.">
+            <Field label="Estimated replacement value" id="listing-original-price" hint="Optional user-provided estimate. Savings are only shown when this value is available; it is not a payment amount.">
               <input id="listing-original-price" name="original-price" type="number" min="0" step="0.01" defaultValue={original?.originalPrice ?? ""} />
+            </Field>
+            <Field label="Estimated item weight (kg)" id="listing-estimated-weight" hint="Optional user-provided weight for reuse reporting. No carbon savings are inferred.">
+              <input id="listing-estimated-weight" name="estimated-weight" type="number" min="0.001" max="1000" step="0.001" defaultValue={original?.estimatedWeightKg ?? ""} />
             </Field>
             <Field label="Currency" id="listing-currency" hint="Three-letter currency code; required when any price is entered.">
               <input id="listing-currency" name="currency" defaultValue={original?.currency ?? ""} maxLength={3} pattern="[A-Za-z]{3}" autoCapitalize="characters" />

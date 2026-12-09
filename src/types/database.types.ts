@@ -42,6 +42,7 @@ export type Database = {
           asking_price_minor: number | null;
           currency: string | null;
           original_price_minor: number | null;
+          estimated_weight_kg: number | null;
           meeting_location: string | null;
           availability_notes: string | null;
           additional_details: string | null;
@@ -65,6 +66,7 @@ export type Database = {
           asking_price_minor?: number | null;
           currency?: string | null;
           original_price_minor?: number | null;
+          estimated_weight_kg?: number | null;
           meeting_location?: string | null;
           availability_notes?: string | null;
           additional_details?: string | null;
@@ -210,6 +212,75 @@ export type Database = {
           average_rating: number | null;
           review_count: number;
         };
+        Relationships: [];
+      };
+      reuse_activity_history: {
+        Row: {
+          id: string;
+          profile_id: string;
+          transaction_request_id: string;
+          participant_role: "requester" | "owner";
+          activity_type: "sale_completed" | "donation_completed" | "lending_handoff_completed" | "exchange_completed";
+          created_at: string;
+          listing_id: string;
+          listing_title: string;
+          category_id: string;
+          category_name: string;
+          mode: "sale" | "donation" | "lending" | "exchange";
+          asking_price_minor: number | null;
+          original_price_minor: number | null;
+          currency: string | null;
+          estimated_weight_kg: number | null;
+          points: number;
+        };
+        Relationships: [];
+      };
+      reuse_savings_history: {
+        Row: {
+          profile_id: string;
+          transaction_request_id: string;
+          created_at: string;
+          listing_title: string;
+          mode: "sale" | "donation" | "lending" | "exchange";
+          currency: string | null;
+          estimated_savings_minor: number | null;
+          savings_basis: string | null;
+        };
+        Relationships: [];
+      };
+      reuse_student_scores: {
+        Row: {
+          profile_id: string;
+          full_name: string;
+          score: number;
+          successful_transactions: number;
+          items_reused: number;
+          donations: number;
+          borrowing_transactions: number;
+          lending_transactions: number;
+          exchanges: number;
+          campus_rank: number;
+        };
+        Relationships: [];
+      };
+      reuse_campus_summary: {
+        Row: {
+          successful_transactions: number;
+          items_reused: number;
+          donations: number;
+          borrowing_transactions: number;
+          exchanges: number;
+          participating_students: number;
+          estimated_weight_kg: number;
+        };
+        Relationships: [];
+      };
+      reuse_category_summary: {
+        Row: { category_id: string; category_name: string; items_reused: number };
+        Relationships: [];
+      };
+      reuse_savings_summary: {
+        Row: { currency: string | null; estimated_savings_minor: number; transactions_with_estimates: number };
         Relationships: [];
       };
     };

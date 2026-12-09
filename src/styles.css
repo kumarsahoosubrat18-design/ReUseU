@@ -2063,7 +2063,7 @@ textarea:focus-visible {
 
 .score-rule-list {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   border-top: var(--rule-heavy) solid var(--color-ink);
 }
 
@@ -2112,6 +2112,83 @@ textarea:focus-visible {
 
 .leaderboard-preview .empty-state {
   margin: 0;
+}
+
+.score-metrics {
+  margin-block-end: var(--section-gap-s);
+}
+
+.savings-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+  margin-block-end: var(--space-lg);
+}
+
+.savings-total {
+  min-width: min(100%, 240px);
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-lg);
+  background: var(--color-paper-2);
+  border-top: 2px solid var(--color-accent);
+}
+
+.savings-total strong {
+  font: 700 var(--text-title)/1.1 var(--font-display);
+}
+
+.savings-total span {
+  color: var(--color-muted);
+  font: 500 var(--text-xs)/1.4 var(--font-display);
+}
+
+.score-rules > .status-notice {
+  margin-block-start: var(--space-lg);
+}
+
+.contribution-history,
+.reuse-leaderboard {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: var(--rule-heavy) solid var(--color-ink);
+}
+
+.contribution-history li,
+.reuse-leaderboard li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-lg);
+  padding: var(--space-md) 0;
+  border-bottom: 1px solid var(--color-rule);
+}
+
+.contribution-history li > div {
+  display: grid;
+  gap: var(--space-2xs);
+}
+
+.contribution-history li > div:last-child {
+  text-align: end;
+}
+
+.contribution-history span {
+  color: var(--color-muted);
+  font: 500 var(--text-xs)/1.4 var(--font-display);
+}
+
+.reuse-leaderboard li > span:first-child,
+.reuse-leaderboard li > span:last-child {
+  color: var(--color-accent);
+  font: 600 var(--text-sm)/1.3 var(--font-display);
+  white-space: nowrap;
+}
+
+.reuse-leaderboard .is-current-student {
+  background: var(--color-paper-2);
 }
 
 .semester-hero {
